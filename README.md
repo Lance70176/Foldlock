@@ -1,0 +1,66 @@
+# MyTelegram
+
+自己開發的 macOS Telegram 客戶端：SwiftUI + [TDLibKit](https://github.com/Swiftgram/TDLibKit)（TDLib 1.8.69）。
+
+## 目前功能（v0.1）
+
+- 手機號碼 → 驗證碼 → 兩步驟密碼 登入
+- 聊天列表（排序、置頂、未讀數、最後一則訊息、搜尋）
+- 聊天室：載入歷史、即時收訊、傳送文字、自動標記已讀
+- 登出（只登出 MyTelegram 這個裝置）
+- **App 鎖**：預設 5 分鐘沒有傳出訊息就自動上鎖，開啟 App 時也會先上鎖
+  - 解鎖：Touch ID，或自訂密碼（4 位／6 位／8 位數字，或不限長度）
+  - 設定位置：選單 MyTelegram → 設定…（⌘,）；⌘L 立即鎖定
+  - 密碼只以 PBKDF2-SHA256（加鹽、10 萬次）雜湊存在 Keychain，不存明碼
+  - 連續輸錯 5 次會暫停 30 秒，之後每輪加倍（上限 1 小時）
+
+## 第一次設定
+
+1. 到 <https://my.telegram.org> → **API development tools** 申請 `api_id` / `api_hash`
+2. `cp Config/Secrets.example.xcconfig Config/Secrets.xcconfig`，填入上面兩個值（此檔不進 git）
+3. 產生專案並開啟：
+
+```bash
+brew install xcodegen   # 已安裝可略過
+xcodegen generate
+open MyTelegram.xcodeproj
+```
+
+第一次編譯會從 TDLibFramework 下載約 300MB 的預編 binary，需要一點時間。
+
+## 與其他授權（例如 MyGhost 的 AI 助手）並存
+
+- MyTelegram 登入時會建立**自己的新授權（session）**，資料存在
+  `~/Library/Containers/com.friday.MyTelegram/Data/Library/Application Support/MyTelegram/`。
+- 每個授權都會各自收到全部的新訊息，**不會互搶**。
+- **不要**把其他程式的 session 檔拿來給 MyTelegram 用：同一個 auth key 被兩個程式同時使用，會觸發 `AUTH_KEY_DUPLICATED`，對方會被踢掉。
+- 已讀狀態會同步到所有裝置。
+- 不要在任何裝置按「終止其他所有工作階段」，否則 AI 助手也會被登出。
+
+## 結構
+
+```
+MyTelegram/
+  App/MyTelegramApp.swift        App 進入點、結束時關閉 TDLib
+  Services/TelegramService.swift TDLib client、授權狀態機、聊天/訊息狀態
+  Services/MessagePreview.swift  訊息內容 → 顯示文字
+  Views/                         RootView / LoginView / MainView / ChatView
+  Lock/AppLockManager.swift      閒置計時、上鎖／解鎖、Touch ID、錯誤冷卻
+  Lock/PasscodeStore.swift       密碼雜湊與 Keychain 存取
+  Lock/*View.swift               鎖定畫面、設定密碼、偏好設定頁
+Config/                          api 金鑰設定（xcconfig）
+project.yml                      xcodegen 專案定義
+```
+
+## 下一步可以做
+
+- 頭像與圖片（`downloadFile` + `updateFile`）
+- 往上捲動載入更早的訊息
+- 回覆、編輯、刪除訊息、貼圖、檔案傳送
+- 資料夾（`chatListFolder`）、封存聊天
+- 通知（`UNUserNotificationCenter`）
+
+## 授權注意
+
+本專案只依賴 TDLib（Boost License），沒有使用 GPL 程式碼。
+依 Telegram API 條款，App 名稱與圖示不可冒用官方 Telegram 品牌。

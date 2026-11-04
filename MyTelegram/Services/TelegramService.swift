@@ -1,0 +1,331 @@
+import Foundation
+import TDLibKit
+
+/// 登入流程的狀態（簡化自 TDLib 的 AuthorizationState）
+enum AuthStep: Equatable {
+    case starting
+    case missingApiKeys
+    case waitPhone
+    case waitCode(phone: String)
+    case waitPassword(hint: String)
+    case ready
+    case loggingOut
+    case closed
+    case unsupported(String)
+}
+
+/// 聊天列表顯示用的輕量模型（TDLib 的 Chat 是不可變 struct，這裡自己維護可變狀態）
+struct ChatItem: Identifiable, Equatable {
+    let id: Int64
+    var title: String
+    var lastMessage: Message?
+    var unreadCount: Int
+    /// chatListMain 的排序值；0 代表不在主列表
+    var order: Int64
+    var isPinned: Bool
+}
+
+/// 包裝 TDLib：一個 App 只有一個 TDLibClientManager / 一個 client。
+/// 這個 client 用的是「MyTelegram 自己的資料夾」→ 會產生一個全新的獨立授權（session），
+/// 不會跟 MyGhost 或其他裝置的 session 共用，所以不會互搶訊息。
+@MainActor
+final class TelegramService: ObservableObject {
+    @Published private(set) var authStep: AuthStep = .starting
+    @Published private(set) var chats: [Int64: ChatItem] = [:]
+    @Published private(set) var messages: [Int64: [Message]] = [:]
+    @Published private(set) var users: [Int64: User] = [:]
+    @Published private(set) var me: User?
+    @Published var lastError: String?
+
+    private let manager: TDLibClientManager
+    private var client: TDLibClient!
+    private var loadingAllChats = false
+
+    var sortedChats: [ChatItem] {
+        chats.values
+            .filter { $0.order != 0 }
+            .sorted { $0.order > $1.order }
+    }
+
+    init() {
+        manager = TDLibClientManager()
+        client = manager.createClient { [weak self] data, client in
+            guard let update = try? client.decoder.decode(Update.self, from: data) else { return }
+            Task { @MainActor [weak self] in self?.handle(update) }
+        }
+        // TDLib 預設 log 很吵，降到只顯示錯誤
+        _ = try? client.execute(query: DTO(SetLogVerbosityLevel(newVerbosityLevel: 1)))
+    }
+
+    func shutdown() {
+        manager.closeClients()
+    }
+
+    // MARK: - Updates
+
+    private func handle(_ update: Update) {
+        switch update {
+        case .updateAuthorizationState(let u):
+            handleAuth(u.authorizationState)
+
+        case .updateNewChat(let u):
+            let c = u.chat
+            let main = c.positions.first { $0.list == .chatListMain }
+            chats[c.id] = ChatItem(
+                id: c.id,
+                title: c.title,
+                lastMessage: c.lastMessage,
+                unreadCount: c.unreadCount,
+                order: main?.order.rawValue ?? 0,
+                isPinned: main?.isPinned ?? false
+            )
+
+        case .updateChatTitle(let u):
+            chats[u.chatId]?.title = u.title
+
+        case .updateChatLastMessage(let u):
+            chats[u.chatId]?.lastMessage = u.lastMessage
+            applyPositions(u.positions, chatId: u.chatId)
+
+        case .updateChatPosition(let u):
+            applyPositions([u.position], chatId: u.chatId)
+
+        case .updateChatReadInbox(let u):
+            chats[u.chatId]?.unreadCount = u.unreadCount
+
+        case .updateNewMessage(let u):
+            let m = u.message
+            if messages[m.chatId] != nil, !(messages[m.chatId]!.contains { $0.id == m.id }) {
+                messages[m.chatId]!.append(m)
+            }
+
+        case .updateMessageSendSucceeded(let u):
+            let m = u.message
+            if let idx = messages[m.chatId]?.firstIndex(where: { $0.id == u.oldMessageId }) {
+                messages[m.chatId]![idx] = m
+            }
+
+        case .updateUser(let u):
+            users[u.user.id] = u.user
+
+        default:
+            break
+        }
+    }
+
+    private func applyPositions(_ positions: [ChatPosition], chatId: Int64) {
+        for p in positions where p.list == .chatListMain {
+            chats[chatId]?.order = p.order.rawValue
+            chats[chatId]?.isPinned = p.isPinned
+        }
+    }
+
+    private func handleAuth(_ state: AuthorizationState) {
+        switch state {
+        case .authorizationStateWaitTdlibParameters:
+            sendTdlibParameters()
+        case .authorizationStateWaitPhoneNumber:
+            authStep = .waitPhone
+        case .authorizationStateWaitCode(let s):
+            authStep = .waitCode(phone: s.codeInfo.phoneNumber)
+        case .authorizationStateWaitPassword(let s):
+            authStep = .waitPassword(hint: s.passwordHint)
+        case .authorizationStateReady:
+            authStep = .ready
+            Task { await onReady() }
+        case .authorizationStateLoggingOut:
+            authStep = .loggingOut
+        case .authorizationStateClosing, .authorizationStateClosed:
+            authStep = .closed
+        case .authorizationStateWaitRegistration:
+            authStep = .unsupported("此手機號碼尚未註冊 Telegram，請先用官方 App 註冊。")
+        case .authorizationStateWaitOtherDeviceConfirmation:
+            authStep = .unsupported("請改用手機號碼登入（QR 登入尚未實作）。")
+        case .authorizationStateWaitEmailAddress, .authorizationStateWaitEmailCode:
+            authStep = .unsupported("此帳號需要 Email 驗證，尚未實作。")
+        case .authorizationStateWaitPremiumPurchase:
+            authStep = .unsupported("此帳號需要 Premium 才能登入，尚未實作。")
+        }
+    }
+
+    private func sendTdlibParameters() {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let apiId = Int(info["TGApiId"] as? String ?? "") ?? 0
+        let apiHash = info["TGApiHash"] as? String ?? ""
+        guard apiId != 0, !apiHash.isEmpty else {
+            authStep = .missingApiKeys
+            return
+        }
+
+        // MyTelegram 自己的資料夾 = 自己的 session。千萬不要指到其他程式的 session 檔。
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("MyTelegram", isDirectory: true)
+        let db = base.appendingPathComponent("tdlib", isDirectory: true)
+        let files = base.appendingPathComponent("files", isDirectory: true)
+        try? FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
+
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        let appVersion = info["CFBundleShortVersionString"] as? String ?? "0.1"
+
+        Task {
+            do {
+                try await client.setTdlibParameters(
+                    apiHash: apiHash,
+                    apiId: apiId,
+                    applicationVersion: appVersion,
+                    databaseDirectory: db.path,
+                    databaseEncryptionKey: Data(),
+                    deviceModel: "Mac",
+                    filesDirectory: files.path,
+                    systemLanguageCode: Locale.preferredLanguages.first ?? "en",
+                    systemVersion: "macOS \(os.majorVersion).\(os.minorVersion)",
+                    useChatInfoDatabase: true,
+                    useFileDatabase: true,
+                    useMessageDatabase: true,
+                    useSecretChats: false,
+                    useTestDc: false
+                )
+            } catch {
+                report(error)
+            }
+        }
+    }
+
+    private func onReady() async {
+        me = try? await client.getMe()
+        await loadAllChats()
+    }
+
+    /// 反覆呼叫 loadChats 直到 TDLib 回 404（代表主列表全部載入完）
+    func loadAllChats() async {
+        guard !loadingAllChats else { return }
+        loadingAllChats = true
+        defer { loadingAllChats = false }
+        for _ in 0..<20 {
+            do {
+                try await client.loadChats(chatList: .chatListMain, limit: 100)
+            } catch let e as TDLibKit.Error where e.code == 404 {
+                return
+            } catch {
+                report(error)
+                return
+            }
+        }
+    }
+
+    // MARK: - Auth actions
+
+    func submitPhone(_ phone: String) async {
+        do {
+            try await client.setAuthenticationPhoneNumber(phoneNumber: phone, settings: nil)
+        } catch { report(error) }
+    }
+
+    func submitCode(_ code: String) async {
+        do {
+            try await client.checkAuthenticationCode(code: code)
+        } catch { report(error) }
+    }
+
+    func submitPassword(_ password: String) async {
+        do {
+            try await client.checkAuthenticationPassword(password: password)
+        } catch { report(error) }
+    }
+
+    /// 只登出「MyTelegram 這個 session」，不影響手機或 MyGhost 的授權
+    func logOut() async {
+        do {
+            try await client.logOut()
+            chats = [:]
+            messages = [:]
+        } catch { report(error) }
+    }
+
+    // MARK: - Chat actions
+
+    func open(chatId: Int64) async {
+        _ = try? await client.openChat(chatId: chatId)
+        if messages[chatId] == nil {
+            await loadHistory(chatId: chatId)
+        }
+        await markRead(chatId: chatId)
+    }
+
+    func close(chatId: Int64) async {
+        _ = try? await client.closeChat(chatId: chatId)
+    }
+
+    /// TDLib 第一次通常只回本地快取的幾則，所以多拉幾次湊到 50 則
+    func loadHistory(chatId: Int64, want: Int = 50) async {
+        var collected: [Message] = []
+        var fromId: Int64 = 0
+        for _ in 0..<5 where collected.count < want {
+            do {
+                let res = try await client.getChatHistory(
+                    chatId: chatId, fromMessageId: fromId, limit: want - collected.count,
+                    offset: 0, onlyLocal: false
+                )
+                guard let batch = res.messages, !batch.isEmpty else { break }
+                collected.append(contentsOf: batch)
+                fromId = batch.last!.id
+            } catch {
+                report(error)
+                break
+            }
+        }
+        // TDLib 回傳新→舊，畫面需要舊→新
+        let existing = messages[chatId] ?? []
+        var merged = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
+        for m in collected { merged[m.id] = m }
+        messages[chatId] = merged.values.sorted { $0.id < $1.id }
+    }
+
+    func markRead(chatId: Int64) async {
+        guard let last = messages[chatId]?.last else { return }
+        _ = try? await client.viewMessages(
+            chatId: chatId, forceRead: true, messageIds: [last.id], source: nil
+        )
+    }
+
+    func send(text: String, to chatId: Int64) async {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let content = InputMessageContent.inputMessageText(
+            InputMessageText(
+                clearDraft: true,
+                linkPreviewOptions: nil,
+                text: FormattedText(entities: [], text: trimmed)
+            )
+        )
+        do {
+            let sent = try await client.sendMessage(
+                chatId: chatId, inputMessageContent: content, options: nil,
+                replyMarkup: nil, replyTo: nil, topicId: nil
+            )
+            if messages[chatId] != nil, !(messages[chatId]!.contains { $0.id == sent.id }) {
+                messages[chatId]!.append(sent)
+            }
+        } catch { report(error) }
+    }
+
+    // MARK: - Helpers
+
+    func senderName(of message: Message) -> String? {
+        if case .messageSenderUser(let s) = message.senderId, let u = users[s.userId] {
+            return [u.firstName, u.lastName].filter { !$0.isEmpty }.joined(separator: " ")
+        }
+        if case .messageSenderChat(let s) = message.senderId {
+            return chats[s.chatId]?.title
+        }
+        return nil
+    }
+
+    private func report(_ error: Swift.Error) {
+        if let e = error as? TDLibKit.Error {
+            lastError = "\(e.message)（\(e.code)）"
+        } else {
+            lastError = error.localizedDescription
+        }
+    }
+}

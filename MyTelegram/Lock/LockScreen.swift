@@ -1,0 +1,87 @@
+import Combine
+import SwiftUI
+
+struct LockScreen: View {
+    @EnvironmentObject private var lock: AppLockManager
+    @State private var code = ""
+    @State private var message: String?
+    @State private var shake = 0
+    @State private var now = Date()
+
+    private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    private var coolingDown: Bool {
+        if let until = lock.cooldownUntil { return until > now }
+        return false
+    }
+
+    var body: some View {
+        VStack(spacing: 22) {
+            Image(systemName: "lock.fill")
+                .font(.system(size: 44))
+                .foregroundStyle(.secondary)
+            Text("MyTelegram 已鎖定").font(.title2.bold())
+
+            if let kind = lock.passcodeKind {
+                Text("輸入密碼解鎖").foregroundStyle(.secondary)
+                PasscodeField(kind: kind, code: $code, disabled: coolingDown, onSubmit: attempt)
+                    .modifier(Shake(animatableData: CGFloat(shake)))
+            }
+
+            Group {
+                if coolingDown, let until = lock.cooldownUntil {
+                    Text("錯誤次數過多，請於 \(Int(until.timeIntervalSince(now).rounded(.up))) 秒後再試")
+                        .foregroundStyle(.red)
+                } else if let message {
+                    Text(message).foregroundStyle(.red)
+                } else {
+                    Text(" ")
+                }
+            }
+            .font(.callout)
+
+            if lock.canUseBiometrics {
+                Button {
+                    Task { await lock.unlockWithBiometrics() }
+                } label: {
+                    Label("使用 Touch ID", systemImage: "touchid")
+                }
+                .controlSize(.large)
+            }
+        }
+        .padding(40)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.regularMaterial)
+        .onReceive(tick) { now = $0 }
+        .task {
+            // 一上鎖就自動跳出 Touch ID
+            if lock.canUseBiometrics { await lock.unlockWithBiometrics() }
+        }
+    }
+
+    private func attempt(_ input: String) {
+        switch lock.unlock(with: input) {
+        case .success:
+            message = nil
+        case .wrong(let remaining):
+            message = "密碼錯誤，再錯 \(remaining) 次將暫時停用"
+            fail()
+        case .coolingDown:
+            message = nil
+            fail()
+        }
+    }
+
+    private func fail() {
+        withAnimation(.default) { shake += 1 }
+        code = ""
+    }
+}
+
+/// 輸錯時左右搖晃
+struct Shake: GeometryEffect {
+    var animatableData: CGFloat
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        ProjectionTransform(CGAffineTransform(translationX: 8 * sin(animatableData * .pi * 4), y: 0))
+    }
+}

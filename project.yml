@@ -1,0 +1,40 @@
+name: MyTelegram
+options:
+  bundleIdPrefix: com.friday
+  deploymentTarget:
+    macOS: "15.0"
+  createIntermediateGroups: true
+
+packages:
+  TDLibKit:
+    url: https://github.com/Swiftgram/TDLibKit
+    exactVersion: 1.5.2-tdlib-1.8.69-4c6377aa
+
+targets:
+  MyTelegram:
+    type: application
+    platform: macOS
+    sources:
+      - path: MyTelegram
+        excludes:
+          - Resources/Info.plist
+    configFiles:
+      Debug: Config/App.xcconfig
+      Release: Config/App.xcconfig
+    dependencies:
+      - package: TDLibKit
+    settings:
+      base:
+        PRODUCT_NAME: MyTelegram
+        PRODUCT_BUNDLE_IDENTIFIER: com.friday.MyTelegram
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: MyTelegram/Resources/Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: MyTelegram
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.social-networking
+        CODE_SIGN_ENTITLEMENTS: MyTelegram/Resources/MyTelegram.entitlements
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
+        ENABLE_HARDENED_RUNTIME: YES

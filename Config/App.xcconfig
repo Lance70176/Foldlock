@@ -1,0 +1,6 @@
+// 公開的預設值。真正的 api_id / api_hash 放在 Secrets.xcconfig（不進 git）。
+// 申請：https://my.telegram.org → API development tools
+TG_API_ID = 0
+TG_API_HASH =
+
+#include? "Secrets.xcconfig"

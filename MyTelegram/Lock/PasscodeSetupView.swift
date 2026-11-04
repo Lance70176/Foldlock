@@ -1,0 +1,100 @@
+import SwiftUI
+
+/// 設定／變更密碼：（變更時先驗證舊密碼）→ 選類型 → 輸入 → 再輸入一次確認
+struct PasscodeSetupView: View {
+    @EnvironmentObject private var lock: AppLockManager
+    @Environment(\.dismiss) private var dismiss
+
+    private enum Step { case verifyOld, enter, confirm }
+
+    @State private var step: Step = .enter
+    @State private var kind: PasscodeKind = .six
+    @State private var code = ""
+    @State private var first = ""
+    @State private var error: String?
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Text(title).font(.title3.bold())
+
+            if step == .enter {
+                Picker("密碼類型", selection: $kind) {
+                    ForEach(PasscodeKind.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 360)
+                .onChange(of: kind) { _, _ in code = "" }
+            }
+
+            Text(subtitle).foregroundStyle(.secondary)
+
+            PasscodeField(kind: step == .verifyOld ? (lock.passcodeKind ?? kind) : kind,
+                          code: $code, onSubmit: submit)
+                .id("\(step)-\(kind)")
+
+            if kind == .custom || (step == .verifyOld && lock.passcodeKind == .custom) {
+                Button("下一步") { submit(code) }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(code.isEmpty)
+            }
+
+            Text(error ?? " ").font(.callout).foregroundStyle(.red)
+
+            Button("取消", role: .cancel) { dismiss() }
+                .keyboardShortcut(.cancelAction)
+        }
+        .padding(30)
+        .frame(width: 440)
+        .onAppear {
+            if let k = lock.passcodeKind {
+                kind = k
+                step = .verifyOld
+            }
+        }
+    }
+
+    private var title: String {
+        lock.hasPasscode ? "變更密碼" : "設定密碼"
+    }
+
+    private var subtitle: String {
+        switch step {
+        case .verifyOld: return "請先輸入目前的密碼"
+        case .enter: return kind == .custom ? "輸入新密碼（任意長度，按 Enter 繼續）" : "輸入 \(kind.digitCount!) 位數字新密碼"
+        case .confirm: return "再輸入一次確認"
+        }
+    }
+
+    private func submit(_ input: String) {
+        switch step {
+        case .verifyOld:
+            if lock.verifyCurrent(input) {
+                error = nil
+                step = .enter
+            } else {
+                error = "密碼錯誤"
+            }
+        case .enter:
+            guard kind.isValid(input) else { error = "密碼格式不符"; return }
+            first = input
+            error = nil
+            step = .confirm
+        case .confirm:
+            guard input == first else {
+                error = "兩次輸入不一致，請重新設定"
+                first = ""
+                step = .enter
+                code = ""
+                return
+            }
+            do {
+                try lock.setPasscode(input, kind: kind)
+                dismiss()
+            } catch let e {
+                error = e.localizedDescription
+            }
+        }
+        code = ""
+    }
+}
