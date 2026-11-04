@@ -1,7 +1,12 @@
 import SwiftUI
 
 /// 設定／變更密碼：（變更時先驗證舊密碼）→ 選類型 → 輸入 → 再輸入一次確認
+/// duress 模式：設定「自動登出密碼」，先驗證主密碼，類型固定和主密碼相同
 struct PasscodeSetupView: View {
+    enum Mode { case main, duress }
+
+    var mode: Mode = .main
+
     @EnvironmentObject private var lock: AppLockManager
     @Environment(\.dismiss) private var dismiss
 
@@ -17,7 +22,7 @@ struct PasscodeSetupView: View {
         VStack(spacing: 18) {
             Text(title).font(.title3.bold())
 
-            if step == .enter {
+            if step == .enter, mode == .main {
                 Picker("密碼類型", selection: $kind) {
                     ForEach(PasscodeKind.allCases) { Text($0.label).tag($0) }
                 }
@@ -55,13 +60,18 @@ struct PasscodeSetupView: View {
     }
 
     private var title: String {
-        lock.hasPasscode ? "變更密碼" : "設定密碼"
+        switch mode {
+        case .main: return lock.hasPasscode ? "變更密碼" : "設定密碼"
+        case .duress: return lock.hasDuressPasscode ? "變更自動登出密碼" : "設定自動登出密碼"
+        }
     }
 
     private var subtitle: String {
         switch step {
-        case .verifyOld: return "請先輸入目前的密碼"
-        case .enter: return kind == .custom ? "輸入新密碼（任意長度，按 Enter 繼續）" : "輸入 \(kind.digitCount!) 位數字新密碼"
+        case .verifyOld: return mode == .duress ? "請先輸入主密碼" : "請先輸入目前的密碼"
+        case .enter:
+            let what = mode == .duress ? "自動登出密碼（需與主密碼不同）" : "新密碼"
+            return kind == .custom ? "輸入\(what)，任意長度，按 Enter 繼續" : "輸入 \(kind.digitCount!) 位數字\(what)"
         case .confirm: return "再輸入一次確認"
         }
     }
@@ -89,10 +99,15 @@ struct PasscodeSetupView: View {
                 return
             }
             do {
-                try lock.setPasscode(input, kind: kind)
+                switch mode {
+                case .main: try lock.setPasscode(input, kind: kind)
+                case .duress: try lock.setDuressPasscode(input)
+                }
                 dismiss()
             } catch let e {
                 error = e.localizedDescription
+                first = ""
+                step = .enter
             }
         }
         code = ""

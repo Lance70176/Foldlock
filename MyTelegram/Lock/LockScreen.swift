@@ -61,7 +61,8 @@ struct LockScreen: View {
 
     private func attempt(_ input: String) {
         switch lock.unlock(with: input) {
-        case .success:
+        case .success, .duress:
+            // 自動登出密碼的反應刻意和正常解鎖一模一樣
             message = nil
         case .wrong(let remaining):
             message = "密碼錯誤，再錯 \(remaining) 次將暫時停用"

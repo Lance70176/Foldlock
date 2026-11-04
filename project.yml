@@ -34,6 +34,7 @@ targets:
         INFOPLIST_FILE: MyTelegram/Resources/Info.plist
         INFOPLIST_KEY_CFBundleDisplayName: MyTelegram
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.social-networking
+        INFOPLIST_KEY_NSCameraUsageDescription: "MyTelegram 會在本機計算鏡頭前的人數，偵測到兩個人以上時自動上鎖。影像不會存檔或上傳。"
         CODE_SIGN_ENTITLEMENTS: MyTelegram/Resources/MyTelegram.entitlements
         CODE_SIGN_IDENTITY: "-"
         CODE_SIGN_STYLE: Manual

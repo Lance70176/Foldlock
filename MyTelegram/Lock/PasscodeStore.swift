@@ -39,6 +39,12 @@ extension Character {
     var isASCIIDigit: Bool { isASCII && isNumber }
 }
 
+/// 密碼欄位：主密碼，以及「自動登出密碼」（輸入後解鎖並登出）
+enum PasscodeSlot: String {
+    case main = "passcode"
+    case duress = "duress-passcode"
+}
+
 /// 密碼只存「鹽 + PBKDF2-SHA256 雜湊」到 Keychain，不存明碼
 enum PasscodeStore {
     private struct Record: Codable {
@@ -49,12 +55,11 @@ enum PasscodeStore {
     }
 
     private static let service = "com.friday.MyTelegram.applock"
-    private static let account = "passcode"
     private static let iterations: UInt32 = 100_000
 
-    static var currentKind: PasscodeKind? { load()?.kind }
+    static func kind(_ slot: PasscodeSlot = .main) -> PasscodeKind? { load(slot)?.kind }
 
-    static func save(_ code: String, kind: PasscodeKind) throws {
+    static func save(_ code: String, kind: PasscodeKind, slot: PasscodeSlot = .main) throws {
         var salt = Data(count: 16)
         let status = salt.withUnsafeMutableBytes {
             SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!)
@@ -65,30 +70,30 @@ enum PasscodeStore {
             hash: derive(code, salt: salt, iterations: iterations),
             iterations: iterations
         )
-        try write(JSONEncoder().encode(record))
+        try write(JSONEncoder().encode(record), slot: slot)
     }
 
-    static func verify(_ code: String) -> Bool {
-        guard let r = load() else { return false }
+    static func verify(_ code: String, slot: PasscodeSlot = .main) -> Bool {
+        guard let r = load(slot) else { return false }
         return constantTimeEqual(derive(code, salt: r.salt, iterations: r.iterations), r.hash)
     }
 
-    static func remove() {
-        SecItemDelete(baseQuery as CFDictionary)
+    static func remove(_ slot: PasscodeSlot = .main) {
+        SecItemDelete(query(slot) as CFDictionary)
     }
 
     // MARK: - Private
 
-    private static var baseQuery: [String: Any] {
+    private static func query(_ slot: PasscodeSlot) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
+            kSecAttrAccount as String: slot.rawValue,
         ]
     }
 
-    private static func load() -> Record? {
-        var q = baseQuery
+    private static func load(_ slot: PasscodeSlot) -> Record? {
+        var q = query(slot)
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: AnyObject?
@@ -97,9 +102,9 @@ enum PasscodeStore {
         return try? JSONDecoder().decode(Record.self, from: data)
     }
 
-    private static func write(_ data: Data) throws {
-        SecItemDelete(baseQuery as CFDictionary)
-        var q = baseQuery
+    private static func write(_ data: Data, slot: PasscodeSlot) throws {
+        SecItemDelete(query(slot) as CFDictionary)
+        var q = query(slot)
         q[kSecValueData as String] = data
         q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         let status = SecItemAdd(q as CFDictionary, nil)

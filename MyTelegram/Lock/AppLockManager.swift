@@ -1,12 +1,64 @@
+import AppKit
 import Foundation
 import LocalAuthentication
 
-/// App 鎖：一段時間（預設 5 分鐘）沒有「傳出訊息」就自動上鎖，
+/// 自動上鎖的閒置時間選項
+enum AutoLockTimeout: Int, CaseIterable, Identifiable {
+    case fiveMinutes = 300
+    case twentyMinutes = 1200
+    case oneHour = 3600
+    case twoHours = 7200
+    case fourHours = 14400
+    case oneWeek = 604_800
+
+    static let `default`: AutoLockTimeout = .oneHour
+
+    var id: Int { rawValue }
+    var seconds: TimeInterval { TimeInterval(rawValue) }
+
+    var label: String {
+        switch self {
+        case .fiveMinutes: return "5 分鐘"
+        case .twentyMinutes: return "20 分鐘"
+        case .oneHour: return "1 小時"
+        case .twoHours: return "2 小時"
+        case .fourHours: return "4 小時"
+        case .oneWeek: return "1 週"
+        }
+    }
+}
+
+/// 什麼行為算「有在使用」→ 重新計時
+enum IdleActivityMode: String, CaseIterable, Identifiable {
+    /// 只有傳出訊息才算
+    case sendOnly
+    /// App 內任何鍵盤、滑鼠點擊、捲動都算
+    case anyInput
+
+    static let `default`: IdleActivityMode = .sendOnly
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .sendOnly: return "只算傳送訊息"
+        case .anyInput: return "任何操作（鍵盤、滑鼠、捲動）"
+        }
+    }
+}
+
+/// App 鎖：閒置一段時間（預設 1 小時）自動上鎖，
 /// 解鎖可用 Touch ID 或自訂密碼。
 @MainActor
 final class AppLockManager: ObservableObject {
-    @Published private(set) var isLocked = false
+    @Published private(set) var isLocked = false {
+        didSet { updateCameraGuard() }
+    }
     @Published private(set) var passcodeKind: PasscodeKind?
+    /// 是否設定了「自動登出密碼」：在鎖定畫面輸入它會看似正常解鎖，但同時登出 Telegram
+    @Published private(set) var hasDuressPasscode = false
+    /// 輸入自動登出密碼時呼叫（由 App 接到 TelegramService.logOut）
+    var onDuress: (() async -> Void)?
     @Published private(set) var cooldownUntil: Date?
 
     /// 是否啟用 App 鎖（必須先設定密碼）
@@ -14,44 +66,137 @@ final class AppLockManager: ObservableObject {
         didSet {
             defaults.set(isEnabled, forKey: Keys.enabled)
             if isEnabled { noteActivity() }
+            updateCameraGuard()
         }
     }
+
+    /// 攝影機偵測到 ≥ 2 個人時自動上鎖（預設關閉）
+    @Published private(set) var cameraGuardEnabled: Bool {
+        didSet {
+            defaults.set(cameraGuardEnabled, forKey: Keys.cameraGuard)
+            updateCameraGuard()
+        }
+    }
+    /// 加強偵測：人臉＋上半身（預設開啟）；關閉則只偵測人臉，最省效能
+    @Published var cameraEnhanced: Bool {
+        didSet {
+            defaults.set(cameraEnhanced, forKey: Keys.cameraEnhanced)
+            cameraGuard.detectBodies = cameraEnhanced
+        }
+    }
+    @Published private(set) var cameraPermission = CameraGuard.permission
+    /// 攝影機目前看到幾張臉（偵測中才有值）
+    @Published private(set) var detectedFaces: Int?
 
     /// 允許 Touch ID 解鎖（密碼永遠可作為備援）
     @Published var useBiometrics: Bool {
         didSet { defaults.set(useBiometrics, forKey: Keys.biometrics) }
     }
 
-    /// 閒置多久自動上鎖（分鐘），預設 5
-    @Published var timeoutMinutes: Int {
-        didSet { defaults.set(timeoutMinutes, forKey: Keys.timeout) }
+    /// 是否閒置自動上鎖（預設開啟）；關閉後仍會在開 App 時與 ⌘L 上鎖
+    @Published var autoLockEnabled: Bool {
+        didSet {
+            defaults.set(autoLockEnabled, forKey: Keys.autoLock)
+            noteActivity()
+        }
     }
 
-    static let timeoutChoices = [1, 3, 5, 10, 15, 30, 60]
+    /// 閒置多久自動上鎖，預設 1 小時
+    @Published var timeout: AutoLockTimeout {
+        didSet {
+            defaults.set(timeout.rawValue, forKey: Keys.timeout)
+            noteActivity()
+        }
+    }
+
+    /// 什麼行為算有在使用，預設只算傳送訊息
+    @Published var activityMode: IdleActivityMode {
+        didSet {
+            defaults.set(activityMode.rawValue, forKey: Keys.activityMode)
+            noteActivity()
+        }
+    }
+
     static let maxAttemptsBeforeCooldown = 5
 
     private let defaults = UserDefaults.standard
     private var lastActivity = Date()
     private var failedAttempts = 0
     private var timer: Timer?
+    private var inputMonitor: Any?
+    private let cameraGuard = CameraGuard()
+    /// 解鎖後幾秒內不因攝影機偵測再次上鎖
+    private var cameraGraceUntil = Date.distantPast
 
     private enum Keys {
+        static let cameraGuard = "applock.cameraGuard"
+        static let cameraEnhanced = "applock.cameraEnhanced"
         static let enabled = "applock.enabled"
         static let biometrics = "applock.biometrics"
-        static let timeout = "applock.timeoutMinutes"
+        static let autoLock = "applock.autoLock"
+        static let timeout = "applock.timeoutSeconds"
+        static let activityMode = "applock.activityMode"
     }
 
     init() {
-        let kind = PasscodeStore.currentKind
+        let kind = PasscodeStore.kind(.main)
         passcodeKind = kind
+        // 自動登出密碼必須跟主密碼同類型，否則從長度就看得出差別
+        if let k = kind, PasscodeStore.kind(.duress) == k {
+            hasDuressPasscode = true
+        } else {
+            PasscodeStore.remove(.duress)
+        }
         isEnabled = kind != nil && defaults.bool(forKey: Keys.enabled)
         useBiometrics = defaults.object(forKey: Keys.biometrics) as? Bool ?? true
-        let t = defaults.integer(forKey: Keys.timeout)
-        timeoutMinutes = t > 0 ? t : 5
+        autoLockEnabled = defaults.object(forKey: Keys.autoLock) as? Bool ?? true
+        timeout = AutoLockTimeout(rawValue: defaults.integer(forKey: Keys.timeout)) ?? .default
+        activityMode = IdleActivityMode(rawValue: defaults.string(forKey: Keys.activityMode) ?? "")
+            ?? .default
+        cameraGuardEnabled = defaults.bool(forKey: Keys.cameraGuard)
+        cameraEnhanced = defaults.object(forKey: Keys.cameraEnhanced) as? Bool ?? true
+        cameraGuard.detectBodies = cameraEnhanced
 
         // 啟用中 → 每次開 App 都先上鎖
         isLocked = isEnabled
         startTimer()
+        startInputMonitor()
+
+        cameraGuard.onFaceCount = { [weak self] n in self?.detectedFaces = n }
+        cameraGuard.onMultipleFaces = { [weak self] in
+            guard let self, self.isEnabled, !self.isLocked, Date() >= self.cameraGraceUntil else { return }
+            self.isLocked = true
+        }
+        updateCameraGuard()
+    }
+
+    // MARK: - Camera guard
+
+    /// 開關攝影機偵測；第一次開啟會跳出 macOS 的攝影機權限詢問
+    func setCameraGuard(_ on: Bool) async {
+        guard on else { cameraGuardEnabled = false; return }
+        if CameraGuard.permission == .notDetermined {
+            _ = await CameraGuard.requestPermission()
+        }
+        cameraPermission = CameraGuard.permission
+        cameraGuardEnabled = cameraPermission == .granted
+    }
+
+    /// 只有「App 鎖啟用 + 偵測開啟 + 未上鎖 + 有權限」時才開攝影機；上鎖時關閉攝影機
+    private func updateCameraGuard() {
+        cameraPermission = CameraGuard.permission
+        if isEnabled, cameraGuardEnabled, !isLocked, cameraPermission == .granted {
+            cameraGuard.start()
+        } else {
+            cameraGuard.stop()
+            detectedFaces = nil
+        }
+    }
+
+    /// 剩餘幾秒會自動上鎖（給設定頁顯示用）；不會自動上鎖時為 nil
+    var secondsUntilAutoLock: TimeInterval? {
+        guard isEnabled, autoLockEnabled, !isLocked else { return nil }
+        return max(0, timeout.seconds - Date().timeIntervalSince(lastActivity))
     }
 
     var hasPasscode: Bool { passcodeKind != nil }
@@ -87,9 +232,25 @@ final class AppLockManager: ObservableObject {
     }
 
     private func checkIdle() {
-        guard isEnabled, !isLocked else { return }
-        if Date().timeIntervalSince(lastActivity) >= TimeInterval(timeoutMinutes * 60) {
+        guard isEnabled, autoLockEnabled, !isLocked else { return }
+        if Date().timeIntervalSince(lastActivity) >= timeout.seconds {
             isLocked = true
+        }
+    }
+
+    /// 「任何操作」模式：監看 App 內的鍵盤、滑鼠、捲動事件（只在 App 在前景時收得到）
+    private func startInputMonitor() {
+        let mask: NSEvent.EventTypeMask = [
+            .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel,
+        ]
+        inputMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+            MainActor.assumeIsolated {
+                // 鎖定中的輸入（例如打密碼）不算活動
+                if let self, self.activityMode == .anyInput, !self.isLocked {
+                    self.lastActivity = Date()
+                }
+            }
+            return event
         }
     }
 
@@ -97,6 +258,8 @@ final class AppLockManager: ObservableObject {
 
     enum UnlockResult: Equatable {
         case success
+        /// 輸入的是自動登出密碼：已解鎖並開始登出
+        case duress
         case wrong(remaining: Int)
         case coolingDown(until: Date)
     }
@@ -108,6 +271,15 @@ final class AppLockManager: ObservableObject {
         if PasscodeStore.verify(code) {
             didUnlock()
             return .success
+        }
+        if hasDuressPasscode, PasscodeStore.verify(code, slot: .duress) {
+            // 先登出（TDLib 會刪除本機資料）再解鎖，畫面直接回到登入頁，外人看起來像正常解鎖
+            let handler = onDuress
+            Task {
+                await handler?()
+                didUnlock()
+            }
+            return .duress
         }
         failedAttempts += 1
         if failedAttempts >= Self.maxAttemptsBeforeCooldown {
@@ -139,6 +311,7 @@ final class AppLockManager: ObservableObject {
     private func didUnlock() {
         failedAttempts = 0
         cooldownUntil = nil
+        cameraGraceUntil = Date().addingTimeInterval(5)
         isLocked = false
         noteActivity()
     }
@@ -148,6 +321,10 @@ final class AppLockManager: ObservableObject {
     func setPasscode(_ code: String, kind: PasscodeKind) throws {
         precondition(kind.isValid(code))
         try PasscodeStore.save(code, kind: kind)
+        // 主密碼類型改變，或新主密碼剛好等於自動登出密碼 → 自動登出密碼作廢
+        if hasDuressPasscode, kind != passcodeKind || PasscodeStore.verify(code, slot: .duress) {
+            removeDuressPasscode()
+        }
         passcodeKind = kind
         isEnabled = true
     }
@@ -158,8 +335,36 @@ final class AppLockManager: ObservableObject {
 
     func removePasscode() {
         PasscodeStore.remove()
+        removeDuressPasscode()
         passcodeKind = nil
         isEnabled = false
         isLocked = false
+    }
+
+    // MARK: - Duress (auto-logout) passcode
+
+    enum DuressError: LocalizedError {
+        case noMainPasscode, sameAsMain, invalidFormat
+        var errorDescription: String? {
+            switch self {
+            case .noMainPasscode: return "請先設定主密碼"
+            case .sameAsMain: return "自動登出密碼不能和主密碼相同"
+            case .invalidFormat: return "格式需與主密碼相同"
+            }
+        }
+    }
+
+    /// 自動登出密碼固定使用主密碼的類型（位數相同）
+    func setDuressPasscode(_ code: String) throws {
+        guard let kind = passcodeKind else { throw DuressError.noMainPasscode }
+        guard kind.isValid(code) else { throw DuressError.invalidFormat }
+        guard !PasscodeStore.verify(code) else { throw DuressError.sameAsMain }
+        try PasscodeStore.save(code, kind: kind, slot: .duress)
+        hasDuressPasscode = true
+    }
+
+    func removeDuressPasscode() {
+        PasscodeStore.remove(.duress)
+        hasDuressPasscode = false
     }
 }

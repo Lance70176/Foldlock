@@ -21,7 +21,11 @@ struct MyTelegramApp: App {
             .environmentObject(telegram)
             .environmentObject(lock)
             .frame(minWidth: 820, minHeight: 520)
-            .onAppear { appDelegate.telegram = telegram }
+            .onAppear {
+                appDelegate.telegram = telegram
+                // 輸入自動登出密碼 → 登出 Telegram（並刪除本機資料）
+                lock.onDuress = { await telegram.logOut() }
+            }
         }
         .windowToolbarStyle(.unified)
         .commands {

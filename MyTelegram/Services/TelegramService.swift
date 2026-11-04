@@ -49,12 +49,28 @@ final class TelegramService: ObservableObject {
 
     init() {
         manager = TDLibClientManager()
+        makeClient()
+    }
+
+    /// 建立 TDLib client。登出後 TDLib 會關閉舊 client（authorizationStateClosed），必須重建新的才能再登入。
+    private func makeClient() {
         client = manager.createClient { [weak self] data, client in
             guard let update = try? client.decoder.decode(Update.self, from: data) else { return }
-            Task { @MainActor [weak self] in self?.handle(update) }
+            Task { @MainActor [weak self] in
+                // 忽略已關閉的舊 client 送來的更新
+                guard let self, client == self.client else { return }
+                self.handle(update)
+            }
         }
         // TDLib 預設 log 很吵，降到只顯示錯誤
         _ = try? client.execute(query: DTO(SetLogVerbosityLevel(newVerbosityLevel: 1)))
+    }
+
+    private func resetState() {
+        chats = [:]
+        messages = [:]
+        users = [:]
+        me = nil
     }
 
     func shutdown() {
@@ -135,8 +151,13 @@ final class TelegramService: ObservableObject {
             Task { await onReady() }
         case .authorizationStateLoggingOut:
             authStep = .loggingOut
-        case .authorizationStateClosing, .authorizationStateClosed:
+        case .authorizationStateClosing:
             authStep = .closed
+        case .authorizationStateClosed:
+            // 登出完成（本機資料已被 TDLib 刪除）→ 開新 client，回到登入畫面
+            authStep = .closed
+            resetState()
+            makeClient()
         case .authorizationStateWaitRegistration:
             authStep = .unsupported("此手機號碼尚未註冊 Telegram，請先用官方 App 註冊。")
         case .authorizationStateWaitOtherDeviceConfirmation:
@@ -233,12 +254,12 @@ final class TelegramService: ObservableObject {
         } catch { report(error) }
     }
 
-    /// 只登出「MyTelegram 這個 session」，不影響手機或 MyGhost 的授權
+    /// 只登出「MyTelegram 這個 session」，不影響手機或 MyGhost 的授權。
+    /// TDLib 會在登出時刪除本機資料庫（訊息快取、檔案）。
     func logOut() async {
+        resetState() // 先清掉畫面上的資料，不用等伺服器回應
         do {
             try await client.logOut()
-            chats = [:]
-            messages = [:]
         } catch { report(error) }
     }
 

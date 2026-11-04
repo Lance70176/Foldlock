@@ -1,9 +1,11 @@
+import AppKit
 import SwiftUI
 
 /// 偏好設定（⌘,）→ App 鎖
 struct LockSettingsView: View {
     @EnvironmentObject private var lock: AppLockManager
     @State private var showSetup = false
+    @State private var showDuressSetup = false
     @State private var confirmRemove = false
 
     var body: some View {
@@ -17,7 +19,7 @@ struct LockSettingsView: View {
                         Button("移除密碼", role: .destructive) { confirmRemove = true }
                     }
                 } else {
-                    Text("尚未設定密碼。設定後即可啟用自動上鎖。")
+                    Text("尚未設定密碼。設定後即可啟用 App 鎖。")
                         .foregroundStyle(.secondary)
                     Button("設定密碼…") { showSetup = true }
                 }
@@ -26,11 +28,60 @@ struct LockSettingsView: View {
             }
 
             Section {
-                Picker("自動上鎖", selection: $lock.timeoutMinutes) {
-                    ForEach(AppLockManager.timeoutChoices, id: \.self) {
-                        Text("\($0) 分鐘未傳送訊息").tag($0)
+                if lock.hasDuressPasscode {
+                    LabeledContent("自動登出密碼", value: "已設定")
+                    HStack {
+                        Button("變更…") { showDuressSetup = true }
+                        Button("移除", role: .destructive) { lock.removeDuressPasscode() }
                     }
+                } else {
+                    Button("設定自動登出密碼…") { showDuressSetup = true }
                 }
+            } header: {
+                Text("自動登出密碼")
+            } footer: {
+                Text("在鎖定畫面輸入這組密碼，畫面會像正常解鎖，但同時登出 MyTelegram 並刪除本機訊息資料，回到登入頁。只會登出這台 Mac 上的 MyTelegram，不影響手機或其他裝置。位數與主密碼相同。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .disabled(!lock.isEnabled)
+
+            Section {
+                Toggle("閒置時自動鎖定", isOn: $lock.autoLockEnabled)
+                Picker("閒置多久後鎖定", selection: $lock.timeout) {
+                    ForEach(AutoLockTimeout.allCases) { Text($0.label).tag($0) }
+                }
+                .disabled(!lock.autoLockEnabled)
+                Picker("怎樣算有在使用", selection: $lock.activityMode) {
+                    ForEach(IdleActivityMode.allCases) { Text($0.label).tag($0) }
+                }
+                .disabled(!lock.autoLockEnabled)
+            } header: {
+                Text("自動鎖定")
+            } footer: {
+                Text(lock.autoLockEnabled
+                     ? "\(lock.activityMode == .sendOnly ? "超過設定時間沒有傳出訊息" : "超過設定時間沒有任何操作")就會上鎖。關閉自動鎖定後，開啟 App 與按 ⌘L 仍會上鎖。"
+                     : "已關閉閒置自動鎖定。開啟 App 與按 ⌘L 仍會上鎖。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .disabled(!lock.isEnabled)
+
+            Section {
+                Toggle("偵測到兩個人以上時鎖定", isOn: Binding(
+                    get: { lock.cameraGuardEnabled },
+                    set: { on in Task { await lock.setCameraGuard(on) } }
+                ))
+                Toggle("加強偵測（人臉＋上半身，抓得到側臉）", isOn: $lock.cameraEnhanced)
+                    .disabled(!lock.cameraGuardEnabled)
+                cameraStatus
+            } header: {
+                Text("攝影機偵測")
+            } footer: {
+                Text("在本機用 Apple Vision 計算畫面中的人數，影像不存檔、不上傳。平常每秒分析 1 次，發現多人時加速確認，連續 1.5 秒都是兩人以上才鎖定。偵測期間攝影機綠燈會亮著；上鎖後會關閉攝影機。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .disabled(!lock.isEnabled)
+
+            Section {
                 Toggle("使用 Touch ID 解鎖", isOn: $lock.useBiometrics)
                     .disabled(!lock.biometricsAvailable)
                 if !lock.biometricsAvailable {
@@ -38,18 +89,41 @@ struct LockSettingsView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             } header: {
-                Text("鎖定方式")
+                Text("解鎖")
             }
             .disabled(!lock.hasPasscode)
         }
         .formStyle(.grouped)
-        .frame(width: 460)
+        .frame(width: 500)
         .fixedSize(horizontal: false, vertical: true)
         .sheet(isPresented: $showSetup) {
             PasscodeSetupView().environmentObject(lock)
         }
+        .sheet(isPresented: $showDuressSetup) {
+            PasscodeSetupView(mode: .duress).environmentObject(lock)
+        }
         .confirmationDialog("確定要移除密碼？", isPresented: $confirmRemove) {
             Button("移除並停用 App 鎖", role: .destructive) { lock.removePasscode() }
+        }
+    }
+
+    @ViewBuilder
+    private var cameraStatus: some View {
+        switch lock.cameraPermission {
+        case .denied:
+            HStack {
+                Text("攝影機權限已被拒絕").foregroundStyle(.red)
+                Spacer()
+                Button("打開系統設定") {
+                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera")!)
+                }
+            }
+            .font(.callout)
+        case .granted, .notDetermined:
+            if let n = lock.detectedFaces {
+                LabeledContent("目前偵測到", value: "\(n) 人")
+                    .font(.callout)
+            }
         }
     }
 }
