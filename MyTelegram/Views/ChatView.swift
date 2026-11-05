@@ -15,8 +15,12 @@ struct ChatView: View {
                 ScrollView {
                     LazyVStack(spacing: 6) {
                         ForEach(items, id: \.id) { m in
-                            Bubble(message: m, sender: chat.id > 0 ? nil : telegram.senderName(of: m))
-                                .id(m.id)
+                            Bubble(
+                                message: m,
+                                sender: chat.id > 0 ? nil : telegram.senderName(of: m),
+                                status: telegram.outgoingStatus(of: m)
+                            )
+                            .id(m.id)
                         }
                     }
                     .padding(12)
@@ -71,29 +75,69 @@ private struct Bubble: View {
     let message: Message
     /// 群組裡顯示發送者名稱；私聊為 nil
     let sender: String?
+    /// 自己發出的訊息才有（✓ / ✓✓ / 傳送中 / 失敗）
+    let status: OutgoingStatus?
+
+    private var outgoing: Bool { message.isOutgoing }
 
     var body: some View {
-        HStack {
-            if message.isOutgoing { Spacer(minLength: 60) }
+        HStack(spacing: 0) {
+            if outgoing { Spacer(minLength: 80) }
             VStack(alignment: .leading, spacing: 2) {
-                if !message.isOutgoing, let sender {
+                if !outgoing, let sender {
                     Text(sender).font(.caption.bold()).foregroundStyle(.tint)
                 }
-                Text(message.content.previewText)
-                    .textSelection(.enabled)
-                Text(message.dateValue, format: .dateTime.hour().minute())
-                    .font(.caption2)
-                    .foregroundStyle(message.isOutgoing ? .white.opacity(0.7) : .secondary)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+                // 泡泡寬度貼合內容：文字與「時間＋打勾」取較寬者，不再撐滿整行
+                BubbleContentLayout(maxWidth: 540) {
+                    Text(message.content.previewText)
+                        .multilineTextAlignment(.leading)
+                        .textSelection(.enabled)
+                    HStack(spacing: 4) {
+                        Text(message.dateValue, format: .dateTime.hour().minute())
+                            .font(.caption2)
+                        if let status {
+                            StatusTicks(status: status, color: .white.opacity(0.9))
+                        }
+                    }
+                    .foregroundStyle(outgoing ? .white.opacity(0.75) : .secondary)
+                }
             }
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .foregroundStyle(message.isOutgoing ? .white : .primary)
+            .padding(.horizontal, 12).padding(.vertical, 7)
+            .foregroundStyle(outgoing ? .white : .primary)
             .background(
                 RoundedRectangle(cornerRadius: 14)
-                    .fill(message.isOutgoing ? AnyShapeStyle(.tint) : AnyShapeStyle(.quaternary))
+                    .fill(outgoing ? AnyShapeStyle(.tint) : AnyShapeStyle(.quaternary))
             )
-            .fixedSize(horizontal: false, vertical: true)
-            if !message.isOutgoing { Spacer(minLength: 60) }
+            if !outgoing { Spacer(minLength: 80) }
         }
+    }
+}
+
+/// 泡泡內容排版：第 1 個子 view 是訊息文字（靠左、可換行），第 2 個是時間＋打勾（靠右下）。
+/// 寬度 = max(文字寬, 時間寬)，上限 maxWidth；這樣短訊息的泡泡會貼合內容。
+struct BubbleContentLayout: Layout {
+    var maxWidth: CGFloat
+    var spacing: CGFloat = 2
+
+    private func limit(_ proposal: ProposedViewSize) -> CGFloat {
+        min(proposal.width ?? maxWidth, maxWidth)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count == 2 else { return .zero }
+        let width = limit(proposal)
+        let text = subviews[0].sizeThatFits(ProposedViewSize(width: width, height: nil))
+        let meta = subviews[1].sizeThatFits(.unspecified)
+        let w = min(max(text.width, meta.width), width)
+        return CGSize(width: w, height: text.height + spacing + meta.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+        let text = subviews[0].sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.minY), anchor: .topLeading,
+                          proposal: ProposedViewSize(width: bounds.width, height: text.height))
+        subviews[1].place(at: CGPoint(x: bounds.maxX, y: bounds.minY + text.height + spacing),
+                          anchor: .topTrailing, proposal: .unspecified)
     }
 }

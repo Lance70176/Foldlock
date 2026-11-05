@@ -14,7 +14,11 @@ struct MainView: View {
     var body: some View {
         NavigationSplitView {
             List(visibleChats, selection: $selection) { chat in
-                ChatRow(chat: chat).tag(chat.id)
+                ChatRow(
+                    chat: chat,
+                    status: chat.lastMessage.flatMap { telegram.outgoingStatus(of: $0) }
+                )
+                .tag(chat.id)
             }
             .searchable(text: $search, placement: .sidebar, prompt: "搜尋聊天")
             .navigationSplitViewColumnWidth(min: 260, ideal: 300)
@@ -46,6 +50,8 @@ struct MainView: View {
 
 private struct ChatRow: View {
     let chat: ChatItem
+    /// 最後一則是自己發的才有：時間前顯示 ✓ / ✓✓
+    let status: OutgoingStatus?
 
     var body: some View {
         HStack(spacing: 10) {
@@ -57,6 +63,9 @@ private struct ChatRow: View {
                         Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.secondary)
                     }
                     Spacer()
+                    if let status {
+                        StatusTicks(status: status, color: .green)
+                    }
                     if let m = chat.lastMessage {
                         Text(m.dateValue, format: Self.timeFormat(for: m.dateValue))
                             .font(.caption).foregroundStyle(.secondary)

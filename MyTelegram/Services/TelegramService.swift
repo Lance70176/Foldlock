@@ -23,6 +23,13 @@ struct ChatItem: Identifiable, Equatable {
     /// chatListMain 的排序值；0 代表不在主列表
     var order: Int64
     var isPinned: Bool
+    /// 對方已讀到的最後一則「我發出的」訊息 id（≤ 此 id 的發出訊息顯示 ✓✓）
+    var lastReadOutboxMessageId: Int64
+}
+
+/// 自己發出的訊息狀態（對應官方 App 的時鐘、✓、✓✓、驚嘆號）
+enum OutgoingStatus {
+    case pending, failed, sent, read
 }
 
 /// 包裝 TDLib：一個 App 只有一個 TDLibClientManager / 一個 client。
@@ -93,7 +100,8 @@ final class TelegramService: ObservableObject {
                 lastMessage: c.lastMessage,
                 unreadCount: c.unreadCount,
                 order: main?.order.rawValue ?? 0,
-                isPinned: main?.isPinned ?? false
+                isPinned: main?.isPinned ?? false,
+                lastReadOutboxMessageId: c.lastReadOutboxMessageId
             )
 
         case .updateChatTitle(let u):
@@ -109,6 +117,10 @@ final class TelegramService: ObservableObject {
         case .updateChatReadInbox(let u):
             chats[u.chatId]?.unreadCount = u.unreadCount
 
+        case .updateChatReadOutbox(let u):
+            // 對方讀了我的訊息 → ✓ 變 ✓✓
+            chats[u.chatId]?.lastReadOutboxMessageId = u.lastReadOutboxMessageId
+
         case .updateNewMessage(let u):
             let m = u.message
             if messages[m.chatId] != nil, !(messages[m.chatId]!.contains { $0.id == m.id }) {
@@ -116,10 +128,10 @@ final class TelegramService: ObservableObject {
             }
 
         case .updateMessageSendSucceeded(let u):
-            let m = u.message
-            if let idx = messages[m.chatId]?.firstIndex(where: { $0.id == u.oldMessageId }) {
-                messages[m.chatId]![idx] = m
-            }
+            replace(oldId: u.oldMessageId, with: u.message)
+
+        case .updateMessageSendFailed(let u):
+            replace(oldId: u.oldMessageId, with: u.message)
 
         case .updateUser(let u):
             users[u.user.id] = u.user
@@ -127,6 +139,30 @@ final class TelegramService: ObservableObject {
         default:
             break
         }
+    }
+
+    /// 傳送中的暫時訊息被伺服器確認（或失敗）後，換成帶正式 id 的訊息
+    private func replace(oldId: Int64, with m: Message) {
+        if let idx = messages[m.chatId]?.firstIndex(where: { $0.id == oldId }) {
+            messages[m.chatId]![idx] = m
+        }
+        if chats[m.chatId]?.lastMessage?.id == oldId {
+            chats[m.chatId]?.lastMessage = m
+        }
+    }
+
+    /// 自己發出的訊息狀態；別人發的訊息回傳 nil
+    func outgoingStatus(of m: Message) -> OutgoingStatus? {
+        guard m.isOutgoing else { return nil }
+        switch m.sendingState {
+        case .messageSendingStatePending: return .pending
+        case .messageSendingStateFailed: return .failed
+        case nil: break
+        }
+        // 「儲存的訊息」（跟自己的聊天）沒有對方，直接視為已讀
+        if let me, m.chatId == me.id { return .read }
+        let lastRead = chats[m.chatId]?.lastReadOutboxMessageId ?? 0
+        return m.id <= lastRead ? .read : .sent
     }
 
     private func applyPositions(_ positions: [ChatPosition], chatId: Int64) {

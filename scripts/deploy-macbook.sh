@@ -65,7 +65,7 @@ ditto ~/$APP_NAME-staged.app /Applications/$APP_NAME.app
 xattr -cr /Applications/$APP_NAME.app
 codesign --verify --deep --strict /Applications/$APP_NAME.app && echo "macbook: signature OK"
 /usr/libexec/PlistBuddy -c 'Print CFBundleDisplayName' /Applications/$APP_NAME.app/Contents/Info.plist
-ls -d /Applications/My{TG,Telegram}.app 2>/dev/null
+ls -d /Applications/My{TG,Telegram}.app 2>/dev/null || true
 # 剛複製進去時 LaunchServices 可能還沒登記，第一次 open 偶爾不會啟動 → 最多重試 3 次
 for attempt in 1 2 3; do
   open -a /Applications/$APP_NAME.app
