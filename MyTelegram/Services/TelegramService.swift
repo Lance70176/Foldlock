@@ -189,7 +189,7 @@ final class TelegramService: ObservableObject {
 
         // MyTelegram 自己的資料夾 = 自己的 session。千萬不要指到其他程式的 session 檔。
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("MyTelegram", isDirectory: true)
+            .appendingPathComponent("MyTelegram", isDirectory: true) // 改名 MyTG 後保留舊資料夾名，已登入的 session 才不會遺失
         let db = base.appendingPathComponent("tdlib", isDirectory: true)
         let files = base.appendingPathComponent("files", isDirectory: true)
         try? FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)

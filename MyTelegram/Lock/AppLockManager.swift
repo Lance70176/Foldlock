@@ -300,7 +300,7 @@ final class AppLockManager: ObservableObject {
         do {
             let ok = try await ctx.evaluatePolicy(
                 .deviceOwnerAuthenticationWithBiometrics,
-                localizedReason: "解鎖 MyTelegram"
+                localizedReason: "解鎖 MyTG"
             )
             if ok { didUnlock() }
         } catch {

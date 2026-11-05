@@ -20,7 +20,7 @@ struct LockScreen: View {
             Image(systemName: "lock.fill")
                 .font(.system(size: 44))
                 .foregroundStyle(.secondary)
-            Text("MyTelegram 已鎖定").font(.title2.bold())
+            Text("MyTG 已鎖定").font(.title2.bold())
 
             if let kind = lock.passcodeKind {
                 Text("輸入密碼解鎖").foregroundStyle(.secondary)

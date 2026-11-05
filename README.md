@@ -1,4 +1,4 @@
-# MyTelegram
+# MyTG（原名 MyTelegram）
 
 自己開發的 macOS Telegram 客戶端：SwiftUI + [TDLibKit](https://github.com/Swiftgram/TDLibKit)（TDLib 1.8.69）。
 
@@ -43,7 +43,7 @@ bash scripts/deploy-macbook.sh
 ```
 
 在 mini 編 Release（arm64）→ 用 Apple Development 憑證簽署 → `rsync` 到 `macbook:MyTelegram-staged.app` →
-`ssh macbook` 用 `ditto` 裝進 `/Applications/MyTelegram.app` 並開啟（舊版備份在 `~/MyTelegram-previous.app`）。
+`ssh macbook` 用 `ditto` 裝進 `/Applications/MyTG.app` 並開啟（舊版備份在 `~/MyTG-previous.app`）。
 
 ## 與其他授權（例如 MyGhost 的 AI 助手）並存
 

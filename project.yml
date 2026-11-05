@@ -25,16 +25,17 @@ targets:
       - package: TDLibKit
     settings:
       base:
-        PRODUCT_NAME: MyTelegram
+        PRODUCT_NAME: MyTG
+        # bundle id 維持舊值：沿用沙盒資料夾、Keychain 與攝影機權限
         PRODUCT_BUNDLE_IDENTIFIER: com.friday.MyTelegram
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.0"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: MyTelegram/Resources/Info.plist
-        INFOPLIST_KEY_CFBundleDisplayName: MyTelegram
+        INFOPLIST_KEY_CFBundleDisplayName: MyTG
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.social-networking
-        INFOPLIST_KEY_NSCameraUsageDescription: "MyTelegram 會在本機計算鏡頭前的人數，偵測到兩個人以上時自動上鎖。影像不會存檔或上傳。"
+        INFOPLIST_KEY_NSCameraUsageDescription: "MyTG 會在本機計算鏡頭前的人數，偵測到兩個人以上時自動上鎖。影像不會存檔或上傳。"
         CODE_SIGN_ENTITLEMENTS: MyTelegram/Resources/MyTelegram.entitlements
         CODE_SIGN_IDENTITY: "-"
         CODE_SIGN_STYLE: Manual

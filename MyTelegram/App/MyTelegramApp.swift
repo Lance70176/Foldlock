@@ -7,7 +7,7 @@ struct MyTelegramApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        WindowGroup("MyTelegram") {
+        WindowGroup("MyTG") {
             ZStack {
                 // 上鎖時內容完全隱藏（不只是蓋住），也不接受點擊與輔助功能讀取
                 RootView()

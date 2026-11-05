@@ -40,7 +40,7 @@ struct LockSettingsView: View {
             } header: {
                 Text("自動登出密碼")
             } footer: {
-                Text("在鎖定畫面輸入這組密碼，畫面會像正常解鎖，但同時登出 MyTelegram 並刪除本機訊息資料，回到登入頁。只會登出這台 Mac 上的 MyTelegram，不影響手機或其他裝置。位數與主密碼相同。")
+                Text("在鎖定畫面輸入這組密碼，畫面會像正常解鎖，但同時登出 MyTG 並刪除本機訊息資料，回到登入頁。只會登出這台 Mac 上的 MyTG，不影響手機或其他裝置。位數與主密碼相同。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             .disabled(!lock.isEnabled)
