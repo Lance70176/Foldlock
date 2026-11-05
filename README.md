@@ -23,7 +23,9 @@
 ## 第一次設定
 
 1. 到 <https://my.telegram.org> → **API development tools** 申請 `api_id` / `api_hash`
-2. `cp Config/Secrets.example.xcconfig Config/Secrets.xcconfig`，填入上面兩個值（此檔不進 git）
+2. 二選一：
+   - **在 App 內輸入**（建議）：第一次開啟會出現金鑰輸入畫面，存到該台 Mac 的 Keychain，不用重編
+   - 編譯時寫入：`cp Config/Secrets.example.xcconfig Config/Secrets.xcconfig` 填入兩個值（此檔不進 git）
 3. 產生專案並開啟：
 
 ```bash
@@ -33,6 +35,15 @@ open MyTelegram.xcodeproj
 ```
 
 第一次編譯會從 TDLibFramework 下載約 300MB 的預編 binary，需要一點時間。
+
+## 安裝到筆電（MacBook）
+
+```bash
+bash scripts/deploy-macbook.sh
+```
+
+在 mini 編 Release（arm64）→ 用 Apple Development 憑證簽署 → `rsync` 到 `macbook:MyTelegram-staged.app` →
+`ssh macbook` 用 `ditto` 裝進 `/Applications/MyTelegram.app` 並開啟（舊版備份在 `~/MyTelegram-previous.app`）。
 
 ## 與其他授權（例如 MyGhost 的 AI 助手）並存
 

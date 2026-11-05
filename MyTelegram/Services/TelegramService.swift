@@ -169,14 +169,23 @@ final class TelegramService: ObservableObject {
         }
     }
 
+    /// 使用者在 App 內輸入 API 金鑰後呼叫：存進 Keychain 並繼續 TDLib 初始化
+    func saveApiKeys(_ keys: ApiKeyStore.Keys) {
+        do {
+            try ApiKeyStore.save(keys)
+            authStep = .starting
+            sendTdlibParameters()
+        } catch { report(error) }
+    }
+
     private func sendTdlibParameters() {
         let info = Bundle.main.infoDictionary ?? [:]
-        let apiId = Int(info["TGApiId"] as? String ?? "") ?? 0
-        let apiHash = info["TGApiHash"] as? String ?? ""
-        guard apiId != 0, !apiHash.isEmpty else {
+        guard let keys = ApiKeyStore.load() else {
             authStep = .missingApiKeys
             return
         }
+        let apiId = keys.apiId
+        let apiHash = keys.apiHash
 
         // MyTelegram 自己的資料夾 = 自己的 session。千萬不要指到其他程式的 session 檔。
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
