@@ -55,7 +55,10 @@ private struct ChatRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Avatar(title: chat.title, id: chat.id)
+            Avatar(
+                title: chat.title, id: chat.id,
+                photo: chat.photo?.small, minithumbnail: chat.photo?.minithumbnail, size: 44
+            )
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
                     Text(chat.title).font(.headline).lineLimit(1)
@@ -91,21 +94,5 @@ private struct ChatRow: View {
         Calendar.current.isDateInToday(date)
             ? .dateTime.hour().minute()
             : .dateTime.month(.defaultDigits).day()
-    }
-}
-
-struct Avatar: View {
-    let title: String
-    let id: Int64
-
-    private static let palette: [Color] = [.red, .orange, .green, .teal, .blue, .indigo, .purple, .pink]
-
-    var body: some View {
-        Circle()
-            .fill(Self.palette[Int(UInt64(bitPattern: id) % UInt64(Self.palette.count))].gradient)
-            .frame(width: 40, height: 40)
-            .overlay(
-                Text(String(title.first ?? "?")).font(.headline).foregroundStyle(.white)
-            )
     }
 }

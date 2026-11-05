@@ -25,6 +25,8 @@ struct ChatItem: Identifiable, Equatable {
     var isPinned: Bool
     /// 對方已讀到的最後一則「我發出的」訊息 id（≤ 此 id 的發出訊息顯示 ✓✓）
     var lastReadOutboxMessageId: Int64
+    /// 聊天頭像（small 版本約 160x160）
+    var photo: ChatPhotoInfo?
 }
 
 /// 自己發出的訊息狀態（對應官方 App 的時鐘、✓、✓✓、驚嘆號）
@@ -47,6 +49,10 @@ final class TelegramService: ObservableObject {
     private let manager: TDLibClientManager
     private var client: TDLibClient!
     private var loadingAllChats = false
+
+    /// 已下載完成的檔案：TDLib file id → 本機路徑（頭像、圖片）
+    @Published private(set) var filePaths: [Int: String] = [:]
+    private var requestedFiles = Set<Int>()
 
     var sortedChats: [ChatItem] {
         chats.values
@@ -77,6 +83,8 @@ final class TelegramService: ObservableObject {
         chats = [:]
         messages = [:]
         users = [:]
+        filePaths = [:]
+        requestedFiles = []
         me = nil
     }
 
@@ -101,8 +109,15 @@ final class TelegramService: ObservableObject {
                 unreadCount: c.unreadCount,
                 order: main?.order.rawValue ?? 0,
                 isPinned: main?.isPinned ?? false,
-                lastReadOutboxMessageId: c.lastReadOutboxMessageId
+                lastReadOutboxMessageId: c.lastReadOutboxMessageId,
+                photo: c.photo
             )
+
+        case .updateChatPhoto(let u):
+            chats[u.chatId]?.photo = u.photo
+
+        case .updateFile(let u):
+            record(u.file)
 
         case .updateChatTitle(let u):
             chats[u.chatId]?.title = u.title
@@ -376,6 +391,61 @@ final class TelegramService: ObservableObject {
     }
 
     // MARK: - Helpers
+
+    // MARK: - Files (avatars, photos)
+
+    /// 檔案已在本機就回傳路徑，否則 nil（畫面拿到 nil 時呼叫 download 觸發下載）
+    func localPath(for file: File?) -> String? {
+        guard let file else { return nil }
+        if file.local.isDownloadingCompleted, !file.local.path.isEmpty { return file.local.path }
+        return filePaths[file.id]
+    }
+
+    /// 請 TDLib 下載檔案（同一個檔案只會請求一次）；完成後 filePaths 更新，畫面自動重繪。
+    /// priority 1–32，數字越大越優先：頭像用 1、目前看得到的圖片用 16。
+    func download(_ file: File?, priority: Int = 1) {
+        guard let file else { return }
+        if file.local.isDownloadingCompleted { record(file); return }
+        guard !requestedFiles.contains(file.id) else { return }
+        requestedFiles.insert(file.id)
+        Task {
+            do {
+                let done = try await client.downloadFile(
+                    fileId: file.id, limit: 0, offset: 0, priority: priority, synchronous: true
+                )
+                record(done)
+            } catch {
+                requestedFiles.remove(file.id) // 失敗（例如斷線）→ 下次出現在畫面時再試
+            }
+        }
+    }
+
+    private func record(_ file: File) {
+        guard file.local.isDownloadingCompleted, !file.local.path.isEmpty,
+              filePaths[file.id] != file.local.path else { return }
+        filePaths[file.id] = file.local.path
+    }
+
+    /// 訊息發送者的頭像資訊（用來畫圓形頭像）
+    func senderAvatar(of message: Message) -> (id: Int64, title: String, photo: File?) {
+        switch message.senderId {
+        case .messageSenderUser(let s):
+            let u = users[s.userId]
+            let name = u.map { [$0.firstName, $0.lastName].filter { !$0.isEmpty }.joined(separator: " ") } ?? "?"
+            return (s.userId, name, u?.profilePhoto?.small)
+        case .messageSenderChat(let s):
+            let c = chats[s.chatId]
+            return (s.chatId, c?.title ?? "?", c?.photo?.small)
+        }
+    }
+
+    /// 用來判斷連續訊息是不是同一個人發的
+    func senderKey(of message: Message) -> Int64 {
+        switch message.senderId {
+        case .messageSenderUser(let s): return s.userId
+        case .messageSenderChat(let s): return s.chatId
+        }
+    }
 
     func senderName(of message: Message) -> String? {
         if case .messageSenderUser(let s) = message.senderId, let u = users[s.userId] {

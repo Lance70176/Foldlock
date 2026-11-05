@@ -9,16 +9,24 @@ struct ChatView: View {
 
     private var items: [Message] { telegram.messages[chat.id] ?? [] }
 
+    private func isLastOfRun(_ i: Int) -> Bool {
+        guard i + 1 < items.count else { return true }
+        let m = items[i], next = items[i + 1]
+        return next.isOutgoing != m.isOutgoing || telegram.senderKey(of: next) != telegram.senderKey(of: m)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 6) {
-                        ForEach(items, id: \.id) { m in
+                        ForEach(Array(items.enumerated()), id: \.element.id) { i, m in
                             Bubble(
                                 message: m,
                                 sender: chat.id > 0 ? nil : telegram.senderName(of: m),
-                                status: telegram.outgoingStatus(of: m)
+                                status: telegram.outgoingStatus(of: m),
+                                // 同一人連續發的訊息，只在最後一則旁邊顯示頭像（跟官方 App 一樣）
+                                avatar: !m.isOutgoing && isLastOfRun(i) ? telegram.senderAvatar(of: m) : nil
                             )
                             .id(m.id)
                         }
@@ -77,39 +85,91 @@ private struct Bubble: View {
     let sender: String?
     /// 自己發出的訊息才有（✓ / ✓✓ / 傳送中 / 失敗）
     let status: OutgoingStatus?
+    /// 對方訊息、且是同一人連續訊息的最後一則時才有
+    let avatar: (id: Int64, title: String, photo: File?)?
 
     private var outgoing: Bool { message.isOutgoing }
+    private static let avatarSize: CGFloat = 30
 
     var body: some View {
-        HStack(spacing: 0) {
-            if outgoing { Spacer(minLength: 80) }
-            VStack(alignment: .leading, spacing: 2) {
-                if !outgoing, let sender {
-                    Text(sender).font(.caption.bold()).foregroundStyle(.tint)
+        HStack(alignment: .bottom, spacing: 8) {
+            if outgoing {
+                Spacer(minLength: 80)
+            } else if let avatar {
+                Avatar(title: avatar.title, id: avatar.id, photo: avatar.photo, size: Self.avatarSize)
+            } else {
+                // 沒頭像的訊息也保留位置，讓同一人的泡泡左緣對齊
+                Color.clear.frame(width: Self.avatarSize, height: 1)
+            }
+            bubble
+            if !outgoing { Spacer(minLength: 80) }
+        }
+    }
+
+    @ViewBuilder
+    private var bubble: some View {
+        if case .messagePhoto(let p) = message.content {
+            // 圖片訊息：圖片在上、說明文字＋時間在下，泡泡內距較小
+            VStack(alignment: .leading, spacing: 4) {
+                senderLabel.padding(.horizontal, 6).padding(.top, 2)
+                PhotoView(photo: p.photo)
+                BubbleContentLayout(maxWidth: 320) {
+                    if !p.caption.text.isEmpty {
+                        Text(p.caption.text)
+                            .multilineTextAlignment(.leading)
+                            .textSelection(.enabled)
+                    }
+                    meta
                 }
+                .padding(.horizontal, 6).padding(.bottom, 2)
+            }
+            .padding(4)
+            .modifier(BubbleBackground(outgoing: outgoing))
+        } else {
+            VStack(alignment: .leading, spacing: 2) {
+                senderLabel
                 // 泡泡寬度貼合內容：文字與「時間＋打勾」取較寬者，不再撐滿整行
                 BubbleContentLayout(maxWidth: 540) {
                     Text(message.content.previewText)
                         .multilineTextAlignment(.leading)
                         .textSelection(.enabled)
-                    HStack(spacing: 4) {
-                        Text(message.dateValue, format: .dateTime.hour().minute())
-                            .font(.caption2)
-                        if let status {
-                            StatusTicks(status: status, color: .white.opacity(0.9))
-                        }
-                    }
-                    .foregroundStyle(outgoing ? .white.opacity(0.75) : .secondary)
+                    meta
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 7)
+            .modifier(BubbleBackground(outgoing: outgoing))
+        }
+    }
+
+    @ViewBuilder
+    private var senderLabel: some View {
+        if !outgoing, let sender {
+            Text(sender).font(.caption.bold()).foregroundStyle(.tint)
+        }
+    }
+
+    private var meta: some View {
+        HStack(spacing: 4) {
+            Text(message.dateValue, format: .dateTime.hour().minute())
+                .font(.caption2)
+            if let status {
+                StatusTicks(status: status, color: .white.opacity(0.9))
+            }
+        }
+        .foregroundStyle(outgoing ? .white.opacity(0.75) : .secondary)
+    }
+}
+
+private struct BubbleBackground: ViewModifier {
+    let outgoing: Bool
+
+    func body(content: Content) -> some View {
+        content
             .foregroundStyle(outgoing ? .white : .primary)
             .background(
                 RoundedRectangle(cornerRadius: 14)
                     .fill(outgoing ? AnyShapeStyle(.tint) : AnyShapeStyle(.quaternary))
             )
-            if !outgoing { Spacer(minLength: 80) }
-        }
     }
 }
 
@@ -124,6 +184,11 @@ struct BubbleContentLayout: Layout {
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        // 只有 1 個子 view = 沒有文字（例如沒說明的圖片），只排時間＋打勾
+        if subviews.count == 1 {
+            let meta = subviews[0].sizeThatFits(.unspecified)
+            return CGSize(width: min(meta.width, limit(proposal)), height: meta.height)
+        }
         guard subviews.count == 2 else { return .zero }
         let width = limit(proposal)
         let text = subviews[0].sizeThatFits(ProposedViewSize(width: width, height: nil))
@@ -133,6 +198,11 @@ struct BubbleContentLayout: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        if subviews.count == 1 {
+            subviews[0].place(at: CGPoint(x: bounds.maxX, y: bounds.minY), anchor: .topTrailing,
+                              proposal: .unspecified)
+            return
+        }
         guard subviews.count == 2 else { return }
         let text = subviews[0].sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
         subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.minY), anchor: .topLeading,
