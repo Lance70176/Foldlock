@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import TDLibKit
 
@@ -14,15 +15,43 @@ enum AuthStep: Equatable {
     case unsupported(String)
 }
 
+/// 聊天列表：主列表（全部）、封存、或使用者自訂的資料夾
+enum ChatListKey: Hashable {
+    case main
+    case archive
+    case folder(Int)
+
+    init(_ list: ChatList) {
+        switch list {
+        case .chatListMain: self = .main
+        case .chatListArchive: self = .archive
+        case .chatListFolder(let f): self = .folder(f.chatFolderId)
+        }
+    }
+
+    var tdList: ChatList {
+        switch self {
+        case .main: return .chatListMain
+        case .archive: return .chatListArchive
+        case .folder(let id): return .chatListFolder(ChatListFolder(chatFolderId: id))
+        }
+    }
+}
+
+/// 聊天在某個列表中的位置；order 越大越前面
+struct ListPosition: Equatable {
+    var order: Int64
+    var isPinned: Bool
+}
+
 /// 聊天列表顯示用的輕量模型（TDLib 的 Chat 是不可變 struct，這裡自己維護可變狀態）
 struct ChatItem: Identifiable, Equatable {
     let id: Int64
     var title: String
     var lastMessage: Message?
     var unreadCount: Int
-    /// chatListMain 的排序值；0 代表不在主列表
-    var order: Int64
-    var isPinned: Bool
+    /// 這個聊天出現在哪些列表、各自的排序（同一個聊天可同時在「全部」和多個資料夾）
+    var positions: [ChatListKey: ListPosition]
     /// 對方已讀到的最後一則「我發出的」訊息 id（≤ 此 id 的發出訊息顯示 ✓✓）
     var lastReadOutboxMessageId: Int64
     /// 聊天頭像（small 版本約 160x160）
@@ -48,16 +77,27 @@ final class TelegramService: ObservableObject {
 
     private let manager: TDLibClientManager
     private var client: TDLibClient!
-    private var loadingAllChats = false
+    private var loadingLists = Set<ChatListKey>()
 
     /// 已下載完成的檔案：TDLib file id → 本機路徑（頭像、圖片）
     @Published private(set) var filePaths: [Int: String] = [:]
     private var requestedFiles = Set<Int>()
+    /// 正在下載、下載完要自動開啟的檔案（影片、GIF）
+    @Published private(set) var openingFiles = Set<Int>()
 
-    var sortedChats: [ChatItem] {
+    /// 使用者在 Telegram 設定的聊天資料夾（雲端同步）
+    @Published private(set) var folders: [ChatFolderInfo] = []
+    /// 「全部」在資料夾列中的位置（使用者可以在官方 App 調整）
+    @Published private(set) var mainListPosition = 0
+    /// 各列表的未讀聊天數（資料夾徽章）
+    @Published private(set) var unreadChats: [ChatListKey: Int] = [:]
+
+    /// 某個列表的聊天，依 TDLib 的排序（置頂在最前）
+    func sortedChats(in list: ChatListKey) -> [ChatItem] {
         chats.values
-            .filter { $0.order != 0 }
-            .sorted { $0.order > $1.order }
+            .compactMap { c in c.positions[list].map { (c, $0.order) } }
+            .sorted { $0.1 > $1.1 }
+            .map(\.0)
     }
 
     init() {
@@ -85,6 +125,10 @@ final class TelegramService: ObservableObject {
         users = [:]
         filePaths = [:]
         requestedFiles = []
+        openingFiles = []
+        folders = []
+        unreadChats = [:]
+        loadingLists = []
         me = nil
     }
 
@@ -101,17 +145,28 @@ final class TelegramService: ObservableObject {
 
         case .updateNewChat(let u):
             let c = u.chat
-            let main = c.positions.first { $0.list == .chatListMain }
             chats[c.id] = ChatItem(
                 id: c.id,
                 title: c.title,
                 lastMessage: c.lastMessage,
                 unreadCount: c.unreadCount,
-                order: main?.order.rawValue ?? 0,
-                isPinned: main?.isPinned ?? false,
+                positions: [:],
                 lastReadOutboxMessageId: c.lastReadOutboxMessageId,
                 photo: c.photo
             )
+            applyPositions(c.positions, chatId: c.id)
+
+        case .updateChatFolders(let u):
+            let known = Set(folders.map(\.id))
+            folders = u.chatFolders
+            mainListPosition = u.mainChatListPosition
+            // 新出現的資料夾先載入一次，才拿得到它的聊天與未讀徽章
+            for f in u.chatFolders where !known.contains(f.id) {
+                Task { await loadAllChats(in: .folder(f.id)) }
+            }
+
+        case .updateUnreadChatCount(let u):
+            unreadChats[ChatListKey(u.chatList)] = u.unreadCount
 
         case .updateChatPhoto(let u):
             chats[u.chatId]?.photo = u.photo
@@ -180,10 +235,15 @@ final class TelegramService: ObservableObject {
         return m.id <= lastRead ? .read : .sent
     }
 
+    /// 套用聊天在各列表中的位置；order == 0 代表已從該列表移除
     private func applyPositions(_ positions: [ChatPosition], chatId: Int64) {
-        for p in positions where p.list == .chatListMain {
-            chats[chatId]?.order = p.order.rawValue
-            chats[chatId]?.isPinned = p.isPinned
+        for p in positions {
+            let key = ChatListKey(p.list)
+            if p.order.rawValue == 0 {
+                chats[chatId]?.positions[key] = nil
+            } else {
+                chats[chatId]?.positions[key] = ListPosition(order: p.order.rawValue, isPinned: p.isPinned)
+            }
         }
     }
 
@@ -274,21 +334,24 @@ final class TelegramService: ObservableObject {
 
     private func onReady() async {
         me = try? await client.getMe()
-        await loadAllChats()
+        await loadAllChats(in: .main)
+        // 封存列表也載一次，「封存的聊天」入口才知道有沒有東西、未讀幾個
+        await loadAllChats(in: .archive)
     }
 
-    /// 反覆呼叫 loadChats 直到 TDLib 回 404（代表主列表全部載入完）
-    func loadAllChats() async {
-        guard !loadingAllChats else { return }
-        loadingAllChats = true
-        defer { loadingAllChats = false }
+    /// 反覆呼叫 loadChats 直到 TDLib 回 404（代表該列表全部載入完）
+    func loadAllChats(in list: ChatListKey) async {
+        guard !loadingLists.contains(list) else { return }
+        loadingLists.insert(list)
+        defer { loadingLists.remove(list) }
         for _ in 0..<20 {
             do {
-                try await client.loadChats(chatList: .chatListMain, limit: 100)
+                try await client.loadChats(chatList: list.tdList, limit: 100)
             } catch let e as TDLibKit.Error where e.code == 404 {
                 return
             } catch {
-                report(error)
+                // 資料夾被刪除等情況會回錯誤；背景載入不必跳警告
+                if list == .main { report(error) }
                 return
             }
         }
@@ -369,7 +432,29 @@ final class TelegramService: ObservableObject {
         )
     }
 
-    func send(text: String, to chatId: Int64) async {
+    /// 被回覆訊息的快取（不在目前載入範圍內的才需要另外抓）
+    struct MessageRef: Hashable { let chatId: Int64; let messageId: Int64 }
+    @Published private(set) var replyTargets: [MessageRef: Message] = [:]
+    private var fetchingReplies = Set<MessageRef>()
+
+    /// 找被回覆的訊息：先看已載入的訊息，再看快取；都沒有就向 TDLib 抓一次
+    func replyTarget(chatId: Int64, messageId: Int64) -> Message? {
+        if let m = messages[chatId]?.first(where: { $0.id == messageId }) { return m }
+        let ref = MessageRef(chatId: chatId, messageId: messageId)
+        if let m = replyTargets[ref] { return m }
+        if !fetchingReplies.contains(ref) {
+            fetchingReplies.insert(ref)
+            Task {
+                if let m = try? await client.getMessage(chatId: chatId, messageId: messageId) {
+                    replyTargets[ref] = m
+                }
+            }
+        }
+        return nil
+    }
+
+    /// 傳送文字；replyTo 有值時作為「回覆」那則訊息送出
+    func send(text: String, to chatId: Int64, replyTo: Int64? = nil) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let content = InputMessageContent.inputMessageText(
@@ -379,10 +464,15 @@ final class TelegramService: ObservableObject {
                 text: FormattedText(entities: [], text: trimmed)
             )
         )
+        let reply = replyTo.map {
+            InputMessageReplyTo.inputMessageReplyToMessage(
+                InputMessageReplyToMessage(checklistTaskId: 0, messageId: $0, pollOptionId: "", quote: nil)
+            )
+        }
         do {
             let sent = try await client.sendMessage(
                 chatId: chatId, inputMessageContent: content, options: nil,
-                replyMarkup: nil, replyTo: nil, topicId: nil
+                replyMarkup: nil, replyTo: reply, topicId: nil
             )
             if messages[chatId] != nil, !(messages[chatId]!.contains { $0.id == sent.id }) {
                 messages[chatId]!.append(sent)
@@ -417,6 +507,29 @@ final class TelegramService: ObservableObject {
             } catch {
                 requestedFiles.remove(file.id) // 失敗（例如斷線）→ 下次出現在畫面時再試
             }
+        }
+    }
+
+    /// 點影片／GIF：已下載就直接用系統 App 開啟；沒有就以最高優先下載，完成後自動開啟
+    func open(_ file: File?) {
+        guard let file else { return }
+        if let path = localPath(for: file) {
+            NSWorkspace.shared.open(URL(fileURLWithPath: path))
+            return
+        }
+        guard !openingFiles.contains(file.id) else { return }
+        openingFiles.insert(file.id)
+        Task {
+            defer { openingFiles.remove(file.id) }
+            do {
+                let done = try await client.downloadFile(
+                    fileId: file.id, limit: 0, offset: 0, priority: 32, synchronous: true
+                )
+                record(done)
+                if let path = localPath(for: done) {
+                    NSWorkspace.shared.open(URL(fileURLWithPath: path))
+                }
+            } catch { report(error) }
         }
     }
 

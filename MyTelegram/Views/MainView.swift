@@ -1,27 +1,32 @@
 import SwiftUI
+import TDLibKit
 
 struct MainView: View {
     @EnvironmentObject private var telegram: TelegramService
     @State private var selection: Int64?
     @State private var search = ""
+    /// 目前看的列表：全部、某個資料夾、或封存
+    @State private var list: ChatListKey = .main
 
     private var visibleChats: [ChatItem] {
-        let all = telegram.sortedChats
-        guard !search.isEmpty else { return all }
-        return all.filter { $0.title.localizedCaseInsensitiveContains(search) }
+        // 搜尋時一律從「全部」找，比較符合直覺
+        let source = telegram.sortedChats(in: search.isEmpty ? list : .main)
+        guard !search.isEmpty else { return source }
+        return source.filter { $0.title.localizedCaseInsensitiveContains(search) }
     }
+
+    private var archivedCount: Int { telegram.sortedChats(in: .archive).count }
 
     var body: some View {
         NavigationSplitView {
-            List(visibleChats, selection: $selection) { chat in
-                ChatRow(
-                    chat: chat,
-                    status: chat.lastMessage.flatMap { telegram.outgoingStatus(of: $0) }
-                )
-                .tag(chat.id)
+            HStack(spacing: 0) {
+                if !telegram.folders.isEmpty {
+                    FolderRail(selection: $list)
+                    Divider()
+                }
+                chatList
             }
-            .searchable(text: $search, placement: .sidebar, prompt: "搜尋聊天")
-            .navigationSplitViewColumnWidth(min: 260, ideal: 300)
+            .navigationSplitViewColumnWidth(min: 340, ideal: 390)
             .toolbar {
                 ToolbarItem {
                     Menu {
@@ -45,11 +50,187 @@ struct MainView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .onChange(of: list) { _, new in
+            Task { await telegram.loadAllChats(in: new) }
+        }
+    }
+
+    private var chatList: some View {
+        List(selection: $selection) {
+            if search.isEmpty {
+                if list == .archive {
+                    Button {
+                        list = .main
+                    } label: {
+                        Label("返回全部聊天", systemImage: "chevron.left")
+                    }
+                    .buttonStyle(.borderless)
+                    .padding(.vertical, 4)
+                } else if list == .main, archivedCount > 0 {
+                    Button {
+                        list = .archive
+                    } label: {
+                        ArchiveRow(count: archivedCount, unread: telegram.unreadChats[.archive] ?? 0)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            ForEach(visibleChats) { chat in
+                ChatRow(
+                    chat: chat,
+                    pinned: chat.positions[search.isEmpty ? list : .main]?.isPinned ?? false,
+                    status: chat.lastMessage.flatMap { telegram.outgoingStatus(of: $0) }
+                )
+                .tag(chat.id)
+            }
+        }
+        .searchable(text: $search, placement: .sidebar, prompt: "搜尋聊天")
+        .overlay {
+            if visibleChats.isEmpty, search.isEmpty, list != .main {
+                Text(list == .archive ? "沒有封存的聊天" : "這個資料夾沒有聊天")
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// 左側資料夾欄：「全部」＋使用者在 Telegram 設定的資料夾（雲端同步），附未讀徽章
+private struct FolderRail: View {
+    @EnvironmentObject private var telegram: TelegramService
+    @Binding var selection: ChatListKey
+
+    private struct Item: Identifiable {
+        let key: ChatListKey
+        let name: String
+        let icon: String
+        var id: ChatListKey { key }
+    }
+
+    /// 「全部」依 mainListPosition 插在使用者設定的位置
+    private var items: [Item] {
+        var result = telegram.folders.map {
+            Item(key: .folder($0.id), name: $0.name.text.text, icon: Self.symbol(for: $0.icon.name))
+        }
+        let all = Item(key: .main, name: "全部", icon: "bubble.left.and.bubble.right.fill")
+        result.insert(all, at: min(max(telegram.mainListPosition, 0), result.count))
+        return result
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 14) {
+                ForEach(items) { item in
+                    Button {
+                        selection = item.key
+                    } label: {
+                        VStack(spacing: 4) {
+                            Image(systemName: item.icon)
+                                .font(.system(size: 22))
+                                .frame(width: 34, height: 28)
+                                .overlay(alignment: .topTrailing) {
+                                    badge(for: item.key)
+                                }
+                            Text(item.name)
+                                .font(.system(size: 10.5, weight: selection == item.key ? .semibold : .regular))
+                                .lineLimit(2)
+                                .multilineTextAlignment(.center)
+                        }
+                        .frame(width: 64)
+                        .foregroundStyle(selection == item.key ? Color.accentColor : .secondary)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(item.name)
+                }
+            }
+            .padding(.vertical, 12)
+        }
+        .frame(width: 72)
+        .background(.bar)
+    }
+
+    @ViewBuilder
+    private func badge(for key: ChatListKey) -> some View {
+        let n = telegram.unreadChats[key] ?? 0
+        if n > 0 {
+            Text(n > 99 ? "99+" : "\(n)")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 4).padding(.vertical, 1)
+                .background(Capsule().fill(Color.gray))
+                .offset(x: 8, y: -6)
+        }
+    }
+
+    /// TDLib 資料夾圖示名稱 → SF Symbols
+    static func symbol(for name: String) -> String {
+        switch name {
+        case "All": return "bubble.left.and.bubble.right.fill"
+        case "Unread": return "envelope.badge.fill"
+        case "Unmuted": return "bell.fill"
+        case "Bots": return "cpu.fill"
+        case "Channels": return "megaphone.fill"
+        case "Groups": return "person.3.fill"
+        case "Private": return "person.fill"
+        case "Setup": return "list.bullet"
+        case "Cat": return "cat.fill"
+        case "Crown": return "crown.fill"
+        case "Favorite": return "star.fill"
+        case "Flower": return "camera.macro"
+        case "Game": return "gamecontroller.fill"
+        case "Home": return "house.fill"
+        case "Love": return "heart.fill"
+        case "Mask": return "theatermasks.fill"
+        case "Party": return "party.popper.fill"
+        case "Sport": return "sportscourt.fill"
+        case "Study": return "graduationcap.fill"
+        case "Trade": return "chart.line.uptrend.xyaxis"
+        case "Travel": return "airplane"
+        case "Work": return "briefcase.fill"
+        case "Airplane": return "airplane"
+        case "Book": return "book.fill"
+        case "Light": return "lightbulb.fill"
+        case "Like": return "hand.thumbsup.fill"
+        case "Money": return "dollarsign.circle.fill"
+        case "Note": return "music.note"
+        case "Palette": return "paintpalette.fill"
+        default: return "folder.fill" // Custom 等
+        }
+    }
+}
+
+private struct ArchiveRow: View {
+    let count: Int
+    let unread: Int
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "archivebox.fill")
+                .font(.system(size: 18))
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .background(Circle().fill(Color.gray.gradient))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("封存的聊天").font(.headline)
+                Text("\(count) 個聊天").font(.subheadline).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if unread > 0 {
+                Text("\(unread)")
+                    .font(.caption2.bold()).foregroundStyle(.white)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(Capsule().fill(Color.gray))
+            }
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+        }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
     }
 }
 
 private struct ChatRow: View {
     let chat: ChatItem
+    let pinned: Bool
     /// 最後一則是自己發的才有：時間前顯示 ✓ / ✓✓
     let status: OutgoingStatus?
 
@@ -62,7 +243,7 @@ private struct ChatRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
                     Text(chat.title).font(.headline).lineLimit(1)
-                    if chat.isPinned {
+                    if pinned {
                         Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -90,7 +271,7 @@ private struct ChatRow: View {
         .padding(.vertical, 4)
     }
 
-    static func timeFormat(for date: Date) -> Date.FormatStyle {
+    static func timeFormat(for date: Foundation.Date) -> Foundation.Date.FormatStyle {
         Calendar.current.isDateInToday(date)
             ? .dateTime.hour().minute()
             : .dateTime.month(.defaultDigits).day()
