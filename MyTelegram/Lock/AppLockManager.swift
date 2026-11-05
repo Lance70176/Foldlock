@@ -18,12 +18,12 @@ enum AutoLockTimeout: Int, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .fiveMinutes: return "5 分鐘"
-        case .twentyMinutes: return "20 分鐘"
-        case .oneHour: return "1 小時"
-        case .twoHours: return "2 小時"
-        case .fourHours: return "4 小時"
-        case .oneWeek: return "1 週"
+        case .fiveMinutes: return L("5 分鐘")
+        case .twentyMinutes: return L("20 分鐘")
+        case .oneHour: return L("1 小時")
+        case .twoHours: return L("2 小時")
+        case .fourHours: return L("4 小時")
+        case .oneWeek: return L("1 週")
         }
     }
 }
@@ -41,8 +41,8 @@ enum IdleActivityMode: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .sendOnly: return "只算傳送訊息"
-        case .anyInput: return "任何操作（鍵盤、滑鼠、捲動）"
+        case .sendOnly: return L("只算傳送訊息")
+        case .anyInput: return L("任何操作（鍵盤、滑鼠、捲動）")
         }
     }
 }
@@ -296,11 +296,11 @@ final class AppLockManager: ObservableObject {
     func unlockWithBiometrics() async {
         guard canUseBiometrics else { return }
         let ctx = LAContext()
-        ctx.localizedFallbackTitle = "輸入密碼"
+        ctx.localizedFallbackTitle = L("輸入密碼")
         do {
             let ok = try await ctx.evaluatePolicy(
                 .deviceOwnerAuthenticationWithBiometrics,
-                localizedReason: "解鎖 MyTG"
+                localizedReason: L("解鎖 MyTG")
             )
             if ok { didUnlock() }
         } catch {
@@ -347,9 +347,9 @@ final class AppLockManager: ObservableObject {
         case noMainPasscode, sameAsMain, invalidFormat
         var errorDescription: String? {
             switch self {
-            case .noMainPasscode: return "請先設定主密碼"
-            case .sameAsMain: return "自動登出密碼不能和主密碼相同"
-            case .invalidFormat: return "格式需與主密碼相同"
+            case .noMainPasscode: return L("請先設定主密碼")
+            case .sameAsMain: return L("自動登出密碼不能和主密碼相同")
+            case .invalidFormat: return L("格式需與主密碼相同")
             }
         }
     }

@@ -31,7 +31,7 @@ struct PasscodeField: View {
                         if digits.count == n { onSubmit(digits) }
                     }
             } else {
-                SecureField("密碼", text: $code)
+                SecureField(L("密碼"), text: $code)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 240)
                     .focused($focused)

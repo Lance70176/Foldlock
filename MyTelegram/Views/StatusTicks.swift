@@ -29,10 +29,10 @@ struct StatusTicks: View {
 
     private var accessibilityText: String {
         switch status {
-        case .pending: return "傳送中"
-        case .failed: return "傳送失敗"
-        case .sent: return "已送出"
-        case .read: return "已讀"
+        case .pending: return L("傳送中")
+        case .failed: return L("傳送失敗")
+        case .sent: return L("已送出")
+        case .read: return L("已讀")
         }
     }
 }

@@ -9,23 +9,23 @@ struct RootView: View {
             case .ready:
                 MainView()
             case .starting, .loggingOut, .closed:
-                ProgressView("連線中…")
+                ProgressView(L("連線中…"))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .missingApiKeys:
                 ApiKeyForm()
             case .unsupported(let reason):
-                MessageScreen(icon: "exclamationmark.triangle", title: "無法登入", detail: reason)
+                MessageScreen(icon: "exclamationmark.triangle", title: L("無法登入"), detail: reason)
             default:
                 LoginView()
             }
         }
         .alert(
-            "發生錯誤",
+            L("發生錯誤"),
             isPresented: Binding(
                 get: { telegram.lastError != nil },
                 set: { if !$0 { telegram.lastError = nil } }
             ),
-            actions: { Button("好") {} },
+            actions: { Button(L("好")) {} },
             message: { Text(telegram.lastError ?? "") }
         )
     }
@@ -41,25 +41,25 @@ private struct ApiKeyForm: View {
     var body: some View {
         VStack(spacing: 16) {
             Image(systemName: "key.fill").font(.system(size: 40)).foregroundStyle(.secondary)
-            Text("設定 Telegram API 金鑰").font(.title2.bold())
-            Text("到 my.telegram.org → API development tools 建立 App 後，\n把 api_id 與 api_hash 填在下面。只會存在這台 Mac 的 Keychain。")
+            Text(L("設定 Telegram API 金鑰")).font(.title2.bold())
+            Text(L("到 my.telegram.org → API development tools 建立 App 後，\n把 api_id 與 api_hash 填在下面。只會存在這台 Mac 的 Keychain。"))
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
-            Link("開啟 my.telegram.org", destination: URL(string: "https://my.telegram.org/apps")!)
+            Link(L("開啟 my.telegram.org"), destination: URL(string: "https://my.telegram.org/apps")!)
 
             VStack(alignment: .leading, spacing: 8) {
-                TextField("api_id（數字）", text: $apiId)
-                SecureField("api_hash（32 位英數字）", text: $apiHash)
+                TextField(L("api_id（數字）"), text: $apiId)
+                SecureField(L("api_hash（32 位英數字）"), text: $apiHash)
                     .onSubmit(save)
             }
             .textFieldStyle(.roundedBorder)
             .frame(width: 320)
 
             if invalid {
-                Text("格式不正確：api_id 應為數字，api_hash 應為 32 位英數字").font(.callout).foregroundStyle(.red)
+                Text(L("格式不正確：api_id 應為數字，api_hash 應為 32 位英數字")).font(.callout).foregroundStyle(.red)
             }
 
-            Button("儲存並繼續", action: save)
+            Button(L("儲存並繼續"), action: save)
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .disabled(apiId.isEmpty || apiHash.isEmpty)

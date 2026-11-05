@@ -140,7 +140,7 @@ struct VideoThumbView: View {
         .clipShape(isRound ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 10)))
         .contentShape(Rectangle())
         .onTapGesture { telegram.open(file) }
-        .help(downloading ? "下載中…" : "點一下播放")
+        .help(downloading ? L("下載中…") : L("點一下播放"))
         .onAppear {
             if let t = thumbnail, isDecodable(t.format) { telegram.download(t.file, priority: 16) }
         }
@@ -238,7 +238,7 @@ struct PhotoView: View {
         .onTapGesture {
             if let path { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
         }
-        .help(path == nil ? "下載中…" : "點一下開啟原圖")
+        .help(path == nil ? L("下載中…") : L("點一下開啟原圖"))
         .onAppear { telegram.download(size?.photo, priority: 16) }
     }
 }

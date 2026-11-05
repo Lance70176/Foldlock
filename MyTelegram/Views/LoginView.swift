@@ -18,26 +18,26 @@ struct LoginView: View {
                 switch telegram.authStep {
                 case .waitPhone:
                     step(
-                        title: "輸入手機號碼",
-                        hint: "含國碼，例如 +886912345678。登入後會建立一個獨立的新授權，不影響其他裝置。",
+                        title: L("輸入手機號碼"),
+                        hint: L("含國碼，例如 +886912345678。登入後會建立一個獨立的新授權，不影響其他裝置。"),
                         field: TextField("+886…", text: $phone),
-                        button: "下一步"
+                        button: L("下一步")
                     ) { await telegram.submitPhone(phone) }
 
                 case .waitCode(let p):
                     step(
-                        title: "輸入驗證碼",
-                        hint: "驗證碼已傳送到 \(p) 的 Telegram（其他已登入的裝置）。",
+                        title: L("輸入驗證碼"),
+                        hint: L("驗證碼已傳送到 %@ 的 Telegram（其他已登入的裝置）。", p),
                         field: TextField("12345", text: $code),
-                        button: "登入"
+                        button: L("登入")
                     ) { await telegram.submitCode(code) }
 
                 case .waitPassword(let hint):
                     step(
-                        title: "輸入兩步驟驗證密碼",
-                        hint: hint.isEmpty ? "此帳號有設定雲端密碼。" : "提示：\(hint)",
-                        field: SecureField("密碼", text: $password),
-                        button: "登入"
+                        title: L("輸入兩步驟驗證密碼"),
+                        hint: hint.isEmpty ? L("此帳號有設定雲端密碼。") : L("提示：%@", hint),
+                        field: SecureField(L("密碼"), text: $password),
+                        button: L("登入")
                     ) { await telegram.submitPassword(password) }
 
                 default:

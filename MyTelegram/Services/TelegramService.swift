@@ -270,13 +270,13 @@ final class TelegramService: ObservableObject {
             resetState()
             makeClient()
         case .authorizationStateWaitRegistration:
-            authStep = .unsupported("此手機號碼尚未註冊 Telegram，請先用官方 App 註冊。")
+            authStep = .unsupported(L("此手機號碼尚未註冊 Telegram，請先用官方 App 註冊。"))
         case .authorizationStateWaitOtherDeviceConfirmation:
-            authStep = .unsupported("請改用手機號碼登入（QR 登入尚未實作）。")
+            authStep = .unsupported(L("請改用手機號碼登入（QR 登入尚未實作）。"))
         case .authorizationStateWaitEmailAddress, .authorizationStateWaitEmailCode:
-            authStep = .unsupported("此帳號需要 Email 驗證，尚未實作。")
+            authStep = .unsupported(L("此帳號需要 Email 驗證，尚未實作。"))
         case .authorizationStateWaitPremiumPurchase:
-            authStep = .unsupported("此帳號需要 Premium 才能登入，尚未實作。")
+            authStep = .unsupported(L("此帳號需要 Premium 才能登入，尚未實作。"))
         }
     }
 

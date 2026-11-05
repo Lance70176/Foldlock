@@ -33,7 +33,7 @@ struct MainView: View {
                         if let me = telegram.me {
                             Text("\(me.firstName) \(me.lastName)")
                         }
-                        Button("登出此裝置", role: .destructive) {
+                        Button(L("登出此裝置"), role: .destructive) {
                             Task { await telegram.logOut() }
                         }
                     } label: {
@@ -45,7 +45,7 @@ struct MainView: View {
             if let id = selection, let chat = telegram.chats[id] {
                 ChatView(chat: chat).id(id)
             } else {
-                Text("選擇一個聊天開始傳訊息")
+                Text(L("選擇一個聊天開始傳訊息"))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -62,7 +62,7 @@ struct MainView: View {
                     Button {
                         list = .main
                     } label: {
-                        Label("返回全部聊天", systemImage: "chevron.left")
+                        Label(L("返回全部聊天"), systemImage: "chevron.left")
                     }
                     .buttonStyle(.borderless)
                     .padding(.vertical, 4)
@@ -84,10 +84,10 @@ struct MainView: View {
                 .tag(chat.id)
             }
         }
-        .searchable(text: $search, placement: .sidebar, prompt: "搜尋聊天")
+        .searchable(text: $search, placement: .sidebar, prompt: L("搜尋聊天"))
         .overlay {
             if visibleChats.isEmpty, search.isEmpty, list != .main {
-                Text(list == .archive ? "沒有封存的聊天" : "這個資料夾沒有聊天")
+                Text(list == .archive ? L("沒有封存的聊天") : L("這個資料夾沒有聊天"))
                     .foregroundStyle(.secondary)
             }
         }
@@ -111,7 +111,7 @@ private struct FolderRail: View {
         var result = telegram.folders.map {
             Item(key: .folder($0.id), name: $0.name.text.text, icon: Self.symbol(for: $0.icon.name))
         }
-        let all = Item(key: .main, name: "全部", icon: "bubble.left.and.bubble.right.fill")
+        let all = Item(key: .main, name: L("全部"), icon: "bubble.left.and.bubble.right.fill")
         result.insert(all, at: min(max(telegram.mainListPosition, 0), result.count))
         return result
     }
@@ -211,8 +211,8 @@ private struct ArchiveRow: View {
                 .frame(width: 44, height: 44)
                 .background(Circle().fill(Color.gray.gradient))
             VStack(alignment: .leading, spacing: 2) {
-                Text("封存的聊天").font(.headline)
-                Text("\(count) 個聊天").font(.subheadline).foregroundStyle(.secondary)
+                Text(L("封存的聊天")).font(.headline)
+                Text(L("%d 個聊天", count)).font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer()
             if unread > 0 {

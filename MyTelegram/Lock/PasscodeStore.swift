@@ -20,10 +20,10 @@ enum PasscodeKind: String, CaseIterable, Identifiable, Codable {
 
     var label: String {
         switch self {
-        case .four: return "4 位數字"
-        case .six: return "6 位數字"
-        case .eight: return "8 位數字"
-        case .custom: return "不限長度"
+        case .four: return L("4 位數字")
+        case .six: return L("6 位數字")
+        case .eight: return L("8 位數字")
+        case .custom: return L("不限長度")
         }
     }
 
@@ -143,8 +143,8 @@ enum LockError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .keychain(let s):
-            let msg = SecCopyErrorMessageString(s, nil) as String? ?? "未知錯誤"
-            return "Keychain 錯誤：\(msg)（\(s)）"
+            let msg = SecCopyErrorMessageString(s, nil) as String? ?? L("未知錯誤")
+            return L("Keychain 錯誤：%@（%d）", msg, Int(s))
         }
     }
 }

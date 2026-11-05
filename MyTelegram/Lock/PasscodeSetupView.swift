@@ -23,7 +23,7 @@ struct PasscodeSetupView: View {
             Text(title).font(.title3.bold())
 
             if step == .enter, mode == .main {
-                Picker("密碼類型", selection: $kind) {
+                Picker(L("密碼類型"), selection: $kind) {
                     ForEach(PasscodeKind.allCases) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
@@ -39,14 +39,14 @@ struct PasscodeSetupView: View {
                 .id("\(step)-\(kind)")
 
             if kind == .custom || (step == .verifyOld && lock.passcodeKind == .custom) {
-                Button("下一步") { submit(code) }
+                Button(L("下一步")) { submit(code) }
                     .keyboardShortcut(.defaultAction)
                     .disabled(code.isEmpty)
             }
 
             Text(error ?? " ").font(.callout).foregroundStyle(.red)
 
-            Button("取消", role: .cancel) { dismiss() }
+            Button(L("取消"), role: .cancel) { dismiss() }
                 .keyboardShortcut(.cancelAction)
         }
         .padding(30)
@@ -61,18 +61,18 @@ struct PasscodeSetupView: View {
 
     private var title: String {
         switch mode {
-        case .main: return lock.hasPasscode ? "變更密碼" : "設定密碼"
-        case .duress: return lock.hasDuressPasscode ? "變更自動登出密碼" : "設定自動登出密碼"
+        case .main: return lock.hasPasscode ? L("變更密碼") : L("設定密碼")
+        case .duress: return lock.hasDuressPasscode ? L("變更自動登出密碼") : L("設定自動登出密碼")
         }
     }
 
     private var subtitle: String {
         switch step {
-        case .verifyOld: return mode == .duress ? "請先輸入主密碼" : "請先輸入目前的密碼"
+        case .verifyOld: return mode == .duress ? L("請先輸入主密碼") : L("請先輸入目前的密碼")
         case .enter:
-            let what = mode == .duress ? "自動登出密碼（需與主密碼不同）" : "新密碼"
-            return kind == .custom ? "輸入\(what)，任意長度，按 Enter 繼續" : "輸入 \(kind.digitCount!) 位數字\(what)"
-        case .confirm: return "再輸入一次確認"
+            let what = mode == .duress ? L("自動登出密碼（需與主密碼不同）") : L("新密碼")
+            return kind == .custom ? L("輸入%@，任意長度，按 Enter 繼續", what) : L("輸入 %d 位數字%@", kind.digitCount!, what)
+        case .confirm: return L("再輸入一次確認")
         }
     }
 
@@ -83,16 +83,16 @@ struct PasscodeSetupView: View {
                 error = nil
                 step = .enter
             } else {
-                error = "密碼錯誤"
+                error = L("密碼錯誤")
             }
         case .enter:
-            guard kind.isValid(input) else { error = "密碼格式不符"; return }
+            guard kind.isValid(input) else { error = L("密碼格式不符"); return }
             first = input
             error = nil
             step = .confirm
         case .confirm:
             guard input == first else {
-                error = "兩次輸入不一致，請重新設定"
+                error = L("兩次輸入不一致，請重新設定")
                 first = ""
                 step = .enter
                 code = ""

@@ -4,6 +4,7 @@ import SwiftUI
 struct MyTelegramApp: App {
     @StateObject private var telegram = TelegramService()
     @StateObject private var lock = AppLockManager()
+    @StateObject private var language = LanguageManager.shared
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
@@ -20,6 +21,10 @@ struct MyTelegramApp: App {
             }
             .environmentObject(telegram)
             .environmentObject(lock)
+            .environmentObject(language)
+            // 換語言 → 整個畫面重建，所有 L() 文字與日期格式立即換掉
+            .environment(\.locale, language.resolved.locale)
+            .id(language.resolved)
             .frame(minWidth: 820, minHeight: 520)
             .onAppear {
                 appDelegate.telegram = telegram
@@ -30,15 +35,18 @@ struct MyTelegramApp: App {
         .windowToolbarStyle(.unified)
         .commands {
             CommandGroup(after: .appSettings) {
-                Button("立即鎖定") { lock.lockNow() }
+                Button(L("立即鎖定")) { lock.lockNow() }
                     .keyboardShortcut("l", modifiers: .command)
                     .disabled(!lock.isEnabled || lock.isLocked)
             }
         }
 
         Settings {
-            LockSettingsView()
+            SettingsView()
                 .environmentObject(lock)
+                .environmentObject(language)
+                .environment(\.locale, language.resolved.locale)
+                .id(language.resolved)
         }
     }
 }

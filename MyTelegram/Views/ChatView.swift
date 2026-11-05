@@ -15,7 +15,7 @@ struct ChatView: View {
 
     /// 發送者顯示名稱：自己發的顯示「你」
     private func displayName(of m: Message) -> String {
-        m.isOutgoing ? "你" : telegram.senderAvatar(of: m).title
+        m.isOutgoing ? L("你") : telegram.senderAvatar(of: m).title
     }
 
     /// 這則訊息若是「回覆」，回傳被回覆訊息的摘要（泡泡上方的引用條）
@@ -75,7 +75,7 @@ struct ChatView: View {
                     Image(systemName: "arrowshape.turn.up.left.fill").foregroundStyle(.tint)
                     RoundedRectangle(cornerRadius: 1.5).fill(.tint).frame(width: 3)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("回覆 \(displayName(of: r))").font(.caption.bold()).foregroundStyle(.tint)
+                        Text(L("回覆 %@", displayName(of: r))).font(.caption.bold()).foregroundStyle(.tint)
                         Text(r.content.previewText).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer()
@@ -86,14 +86,14 @@ struct ChatView: View {
                     }
                     .buttonStyle(.borderless)
                     .keyboardShortcut(.escape, modifiers: [])
-                    .help("取消回覆")
+                    .help(L("取消回覆"))
                 }
                 .frame(height: 34)
                 .padding(.horizontal, 12).padding(.top, 8)
             }
 
             HStack(spacing: 8) {
-                TextField("輸入訊息…", text: $draft, axis: .vertical)
+                TextField(L("輸入訊息…"), text: $draft, axis: .vertical)
                     .textFieldStyle(.plain)
                     .lineLimit(1...6)
                     .focused($composerFocused)
@@ -165,13 +165,13 @@ private struct Bubble: View {
                     Button {
                         onReply()
                     } label: {
-                        Label("回覆", systemImage: "arrowshape.turn.up.left")
+                        Label(L("回覆"), systemImage: "arrowshape.turn.up.left")
                     }
                     Button {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(copyText, forType: .string)
                     } label: {
-                        Label("複製文字", systemImage: "doc.on.doc")
+                        Label(L("複製文字"), systemImage: "doc.on.doc")
                     }
                     .disabled(copyText.isEmpty)
                 }
@@ -215,7 +215,7 @@ private struct Bubble: View {
             )
             .contentShape(Rectangle())
             .onTapGesture { onJumpToReply(reply.messageId) }
-            .help("跳到原訊息")
+            .help(L("跳到原訊息"))
         }
     }
 

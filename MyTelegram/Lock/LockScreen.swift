@@ -20,17 +20,17 @@ struct LockScreen: View {
             Image(systemName: "lock.fill")
                 .font(.system(size: 44))
                 .foregroundStyle(.secondary)
-            Text("MyTG 已鎖定").font(.title2.bold())
+            Text(L("MyTG 已鎖定")).font(.title2.bold())
 
             if let kind = lock.passcodeKind {
-                Text("輸入密碼解鎖").foregroundStyle(.secondary)
+                Text(L("輸入密碼解鎖")).foregroundStyle(.secondary)
                 PasscodeField(kind: kind, code: $code, disabled: coolingDown, onSubmit: attempt)
                     .modifier(Shake(animatableData: CGFloat(shake)))
             }
 
             Group {
                 if coolingDown, let until = lock.cooldownUntil {
-                    Text("錯誤次數過多，請於 \(Int(until.timeIntervalSince(now).rounded(.up))) 秒後再試")
+                    Text(L("錯誤次數過多，請於 %d 秒後再試", Int(until.timeIntervalSince(now).rounded(.up))))
                         .foregroundStyle(.red)
                 } else if let message {
                     Text(message).foregroundStyle(.red)
@@ -44,7 +44,7 @@ struct LockScreen: View {
                 Button {
                     Task { await lock.unlockWithBiometrics() }
                 } label: {
-                    Label("使用 Touch ID", systemImage: "touchid")
+                    Label(L("使用 Touch ID"), systemImage: "touchid")
                 }
                 .controlSize(.large)
             }
@@ -65,7 +65,7 @@ struct LockScreen: View {
             // 自動登出密碼的反應刻意和正常解鎖一模一樣
             message = nil
         case .wrong(let remaining):
-            message = "密碼錯誤，再錯 \(remaining) 次將暫時停用"
+            message = L("密碼錯誤，再錯 %d 次將暫時停用", remaining)
             fail()
         case .coolingDown:
             message = nil
