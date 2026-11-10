@@ -9,6 +9,15 @@ struct ChatView: View {
     @State private var draft = ""
     /// 正在回覆的訊息（輸入框上方顯示預覽）
     @State private var replyingTo: Message?
+    /// 圖片檢視器正在看哪一則（nil = 沒開）
+    @State private var viewingPhoto: Int64?
+    /// 設定 → 一般 → 訊息文字大小（⌘＋ ⌘－ ⌘0 也能調）
+    @AppStorage(ChatFontSize.key) private var fontSize = ChatFontSize.default
+
+    /// 這個聊天裡的圖片訊息，給檢視器左右切換用
+    private var photoMessages: [Message] {
+        items.filter { if case .messagePhoto = $0.content { return true } else { return false } }
+    }
     @FocusState private var composerFocused: Bool
 
     private var items: [Message] { telegram.messages[chat.id] ?? [] }
@@ -54,7 +63,8 @@ struct ChatView: View {
                                 },
                                 onJumpToReply: { id in
                                     withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
-                                }
+                                },
+                                onOpenPhoto: { viewingPhoto = m.id }
                             )
                             .id(m.id)
                         }
@@ -85,7 +95,8 @@ struct ChatView: View {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                     }
                     .buttonStyle(.borderless)
-                    .keyboardShortcut(.escape, modifiers: [])
+                    // 圖片檢視器開著時，Esc 留給檢視器關閉用
+                    .keyboardShortcut(viewingPhoto == nil ? KeyboardShortcut(.escape, modifiers: []) : nil)
                     .help(L("取消回覆"))
                 }
                 .frame(height: 34)
@@ -95,6 +106,7 @@ struct ChatView: View {
             HStack(spacing: 8) {
                 TextField(L("輸入訊息…"), text: $draft, axis: .vertical)
                     .textFieldStyle(.plain)
+                    .font(.system(size: fontSize))
                     .lineLimit(1...6)
                     .focused($composerFocused)
                     .onSubmit(send)
@@ -107,7 +119,14 @@ struct ChatView: View {
             }
             .padding(12)
         }
-        .navigationTitle(chat.title)
+        .overlay {
+            if viewingPhoto != nil {
+                PhotoViewer(photos: photoMessages, currentId: $viewingPhoto)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: viewingPhoto != nil)
+        .navigationTitle(telegram.isSavedMessages(chat.id) ? L("儲存的訊息") : chat.title)
         .task { await telegram.open(chatId: chat.id) }
         .onDisappear { Task { await telegram.close(chatId: chat.id) } }
     }
@@ -144,6 +163,9 @@ private struct Bubble: View {
     let reply: ReplyInfo?
     let onReply: () -> Void
     let onJumpToReply: (Int64) -> Void
+    let onOpenPhoto: () -> Void
+
+    @AppStorage(ChatFontSize.key) private var fontSize = ChatFontSize.default
 
     private var outgoing: Bool { message.isOutgoing }
     private static let avatarSize: CGFloat = 30
@@ -223,7 +245,7 @@ private struct Bubble: View {
     private var bubble: some View {
         switch message.content {
         case .messagePhoto(let p):
-            mediaBubble(caption: p.caption.text) { PhotoView(photo: p.photo) }
+            mediaBubble(caption: p.caption.text) { PhotoView(photo: p.photo, onOpen: onOpenPhoto) }
         case .messageVideo(let v):
             mediaBubble(caption: v.caption.text) {
                 VideoThumbView(kind: .video(duration: v.video.duration),
@@ -265,6 +287,7 @@ private struct Bubble: View {
             BubbleContentLayout(maxWidth: 320) {
                 if !caption.isEmpty {
                     Text(caption)
+                        .font(.system(size: fontSize))
                         .multilineTextAlignment(.leading)
                 }
                 meta
@@ -293,6 +316,7 @@ private struct Bubble: View {
             // 泡泡寬度貼合內容：文字與「時間＋打勾」取較寬者，不再撐滿整行
             BubbleContentLayout(maxWidth: 540) {
                 Text(message.content.previewText)
+                    .font(.system(size: fontSize))
                     .multilineTextAlignment(.leading)
                 meta
             }

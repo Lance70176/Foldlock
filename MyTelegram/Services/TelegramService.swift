@@ -553,6 +553,12 @@ final class TelegramService: ObservableObject {
     }
 
     /// 用來判斷連續訊息是不是同一個人發的
+    /// 「儲存的訊息」＝跟自己的私聊（私聊的 chat id 等於對方 user id）
+    func isSavedMessages(_ chatId: Int64) -> Bool {
+        guard let me else { return false }
+        return chatId == me.id
+    }
+
     func senderKey(of message: Message) -> Int64 {
         switch message.senderId {
         case .messageSenderUser(let s): return s.userId

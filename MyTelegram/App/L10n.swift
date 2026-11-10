@@ -245,6 +245,18 @@ enum L10nTable {
         "解鎖": "Unlock",
         "使用 Touch ID 解鎖": "Unlock with Touch ID",
         "這台 Mac 沒有可用的 Touch ID，只能用密碼解鎖。": "Touch ID isn't available on this Mac. Use your passcode to unlock.",
+        // 圖片檢視器、儲存的訊息、文字大小
+        "儲存的訊息": "Saved Messages",
+        "儲存圖片…": "Save Image…",
+        "用預覽程式開啟": "Open in Preview",
+        "關閉": "Close",
+        "訊息文字大小": "Message Text Size",
+        "這是訊息文字的大小預覽。": "This is how message text will look.",
+        "恢復預設大小": "Reset to Default",
+        "也可以用 ⌘＋ / ⌘－ 調整，⌘0 恢復預設。": "You can also use ⌘+ / ⌘− to adjust, and ⌘0 to reset.",
+        "放大文字": "Increase Text Size",
+        "縮小文字": "Decrease Text Size",
+        "實際大小": "Actual Size",
     ]
 
     // MARK: 日本語
@@ -404,5 +416,17 @@ enum L10nTable {
         "解鎖": "ロック解除",
         "使用 Touch ID 解鎖": "Touch ID でロック解除",
         "這台 Mac 沒有可用的 Touch ID，只能用密碼解鎖。": "この Mac では Touch ID を使えません。パスコードでロック解除してください。",
+        // 画像ビューア、保存済みメッセージ、文字サイズ
+        "儲存的訊息": "保存済みメッセージ",
+        "儲存圖片…": "画像を保存…",
+        "用預覽程式開啟": "プレビューで開く",
+        "關閉": "閉じる",
+        "訊息文字大小": "メッセージの文字サイズ",
+        "這是訊息文字的大小預覽。": "メッセージの文字サイズのプレビューです。",
+        "恢復預設大小": "デフォルトに戻す",
+        "也可以用 ⌘＋ / ⌘－ 調整，⌘0 恢復預設。": "⌘＋ / ⌘－ でも調整でき、⌘0 でデフォルトに戻ります。",
+        "放大文字": "文字を大きく",
+        "縮小文字": "文字を小さく",
+        "實際大小": "実際のサイズ",
     ]
 }

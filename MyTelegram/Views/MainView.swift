@@ -12,7 +12,10 @@ struct MainView: View {
         // 搜尋時一律從「全部」找，比較符合直覺
         let source = telegram.sortedChats(in: search.isEmpty ? list : .main)
         guard !search.isEmpty else { return source }
-        return source.filter { $0.title.localizedCaseInsensitiveContains(search) }
+        return source.filter {
+            $0.title.localizedCaseInsensitiveContains(search)
+                || (telegram.isSavedMessages($0.id) && L("儲存的訊息").localizedCaseInsensitiveContains(search))
+        }
     }
 
     private var archivedCount: Int { telegram.sortedChats(in: .archive).count }
@@ -78,6 +81,7 @@ struct MainView: View {
             ForEach(visibleChats) { chat in
                 ChatRow(
                     chat: chat,
+                    isSaved: telegram.isSavedMessages(chat.id),
                     pinned: chat.positions[search.isEmpty ? list : .main]?.isPinned ?? false,
                     status: chat.lastMessage.flatMap { telegram.outgoingStatus(of: $0) }
                 )
@@ -230,19 +234,25 @@ private struct ArchiveRow: View {
 
 private struct ChatRow: View {
     let chat: ChatItem
+    /// 跟自己的聊天：顯示書籤圖示與「儲存的訊息」，跟官方 App 一樣
+    let isSaved: Bool
     let pinned: Bool
     /// 最後一則是自己發的才有：時間前顯示 ✓ / ✓✓
     let status: OutgoingStatus?
 
     var body: some View {
         HStack(spacing: 10) {
-            Avatar(
-                title: chat.title, id: chat.id,
-                photo: chat.photo?.small, minithumbnail: chat.photo?.minithumbnail, size: 44
-            )
+            if isSaved {
+                SavedMessagesAvatar(size: 44)
+            } else {
+                Avatar(
+                    title: chat.title, id: chat.id,
+                    photo: chat.photo?.small, minithumbnail: chat.photo?.minithumbnail, size: 44
+                )
+            }
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
-                    Text(chat.title).font(.headline).lineLimit(1)
+                    Text(isSaved ? L("儲存的訊息") : chat.title).font(.headline).lineLimit(1)
                     if pinned {
                         Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.secondary)
                     }

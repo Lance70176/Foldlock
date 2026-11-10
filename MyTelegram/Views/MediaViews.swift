@@ -23,6 +23,24 @@ enum ImageCache {
     }
 }
 
+/// 「儲存的訊息」專用頭像：藍色圓底＋白色書籤
+struct SavedMessagesAvatar: View {
+    var size: CGFloat = 40
+
+    var body: some View {
+        Circle()
+            .fill(LinearGradient(colors: [Color(red: 0.36, green: 0.67, blue: 0.98),
+                                          Color(red: 0.16, green: 0.47, blue: 0.90)],
+                                 startPoint: .top, endPoint: .bottom))
+            .overlay(
+                Image(systemName: "bookmark.fill")
+                    .font(.system(size: size * 0.42, weight: .semibold))
+                    .foregroundStyle(.white)
+            )
+            .frame(width: size, height: size)
+    }
+}
+
 /// 圓形頭像：有照片就顯示照片（需要時自動下載），沒有就顯示彩色字母
 struct Avatar: View {
     @EnvironmentObject private var telegram: TelegramService
@@ -195,12 +213,14 @@ struct StickerView: View {
     }
 }
 
-/// 訊息中的照片：先顯示模糊縮圖，下載完成後換成清晰圖；點一下用「預覽程式」開大圖
+/// 訊息中的照片：先顯示模糊縮圖，下載完成後換成清晰圖；點一下開 App 內的圖片檢視器
 struct PhotoView: View {
     @EnvironmentObject private var telegram: TelegramService
     let photo: Photo
     var maxWidth: CGFloat = 320
     var maxHeight: CGFloat = 360
+    /// 點圖片時呼叫（聊天室會開圖片檢視器）；沒給就用「預覽程式」開
+    var onOpen: (() -> Void)? = nil
 
     /// 選夠清楚又不過大的尺寸：最長邊 ≥ 640 的最小一張，否則用最大那張
     private var size: PhotoSize? {
@@ -236,9 +256,233 @@ struct PhotoView: View {
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .contentShape(Rectangle())
         .onTapGesture {
-            if let path { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
+            if let onOpen { onOpen() }
+            else if let path { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
         }
-        .help(path == nil ? L("下載中…") : L("點一下開啟原圖"))
+        .help(L("點一下開啟原圖"))
         .onAppear { telegram.download(size?.photo, priority: 16) }
+    }
+}
+
+/// App 內圖片檢視器：黑底全畫面、縮放（雙擊／觸控板捏合）、← → 切換同一聊天的圖片、
+/// 儲存、用預覽程式開啟；Esc 關閉
+struct PhotoViewer: View {
+    @EnvironmentObject private var telegram: TelegramService
+    /// 這個聊天裡所有的圖片訊息（舊→新）
+    let photos: [Message]
+    @Binding var currentId: Int64?
+
+    @State private var scale: CGFloat = 1
+    @State private var baseScale: CGFloat = 1
+    @State private var offset: CGSize = .zero
+    @State private var baseOffset: CGSize = .zero
+
+    private var index: Int? { photos.firstIndex { $0.id == currentId } }
+    private var message: Message? { index.map { photos[$0] } }
+
+    private var photo: Photo? {
+        if case .messagePhoto(let p)? = message?.content { return p.photo }
+        return nil
+    }
+
+    private var caption: String {
+        if case .messagePhoto(let p)? = message?.content { return p.caption.text }
+        return ""
+    }
+
+    /// 原圖（最大尺寸）
+    private var largest: PhotoSize? {
+        photo?.sizes.max { $0.width * $0.height < $1.width * $1.height }
+    }
+
+    /// 原圖還沒下載完時，先用已有的較小尺寸頂著
+    private var bestAvailablePath: String? {
+        guard let photo else { return nil }
+        if let p = telegram.localPath(for: largest?.photo) { return p }
+        return photo.sizes
+            .sorted { $0.width * $0.height > $1.width * $1.height }
+            .lazy.compactMap { telegram.localPath(for: $0.photo) }.first
+    }
+
+    private var fullDownloaded: Bool { telegram.localPath(for: largest?.photo) != nil }
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.92).ignoresSafeArea()
+                .onTapGesture { close() }
+
+            if let path = bestAvailablePath, let img = ImageCache.image(atPath: path) {
+                Image(nsImage: img)
+                    .resizable()
+                    .scaledToFit()
+                    .scaleEffect(scale)
+                    .offset(offset)
+                    .padding(40)
+                    .gesture(magnify.simultaneously(with: drag))
+                    .onTapGesture(count: 2) { toggleZoom() }
+            } else if let thumb = ImageCache.image(minithumbnail: photo?.minithumbnail) {
+                Image(nsImage: thumb).resizable().scaledToFit().blur(radius: 12).padding(40)
+            }
+
+            if !fullDownloaded {
+                ProgressView().controlSize(.large).tint(.white)
+            }
+
+            chrome
+        }
+        .onAppear(perform: prepare)
+        .onChange(of: currentId) { _, _ in
+            resetZoom()
+            prepare()
+        }
+        .background(shortcuts)
+    }
+
+    // MARK: - 上下方資訊列與按鈕
+
+    private var chrome: some View {
+        VStack {
+            HStack(spacing: 14) {
+                if let message {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(message.isOutgoing ? L("你") : telegram.senderAvatar(of: message).title)
+                            .font(.headline)
+                        Text(message.dateValue, format: .dateTime.year().month().day().hour().minute())
+                            .font(.caption)
+                            .opacity(0.7)
+                    }
+                }
+                Spacer()
+                if let index {
+                    Text("\(index + 1) / \(photos.count)").font(.callout.monospacedDigit()).opacity(0.8)
+                }
+                toolbarButton("square.and.arrow.down", L("儲存圖片…"), save).disabled(!fullDownloaded)
+                toolbarButton("arrow.up.forward.app", L("用預覽程式開啟"), openExternally).disabled(bestAvailablePath == nil)
+                toolbarButton("xmark", L("關閉"), close)
+            }
+            .padding(16)
+            .background(LinearGradient(colors: [.black.opacity(0.6), .clear], startPoint: .top, endPoint: .bottom))
+
+            Spacer()
+
+            HStack {
+                navButton("chevron.left", enabled: (index ?? 0) > 0) { step(-1) }
+                Spacer()
+                if !caption.isEmpty {
+                    Text(caption)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(4)
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(.black.opacity(0.5)))
+                }
+                Spacer()
+                navButton("chevron.right", enabled: (index ?? 0) < photos.count - 1) { step(1) }
+            }
+            .padding(20)
+        }
+        .foregroundStyle(.white)
+    }
+
+    private func toolbarButton(_ icon: String, _ help: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: 16, weight: .semibold)).frame(width: 30, height: 30)
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
+    private func navButton(_ icon: String, enabled: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 22, weight: .semibold))
+                .frame(width: 44, height: 44)
+                .background(Circle().fill(.white.opacity(0.15)))
+        }
+        .buttonStyle(.plain)
+        .opacity(enabled ? 1 : 0)
+        .disabled(!enabled)
+    }
+
+    /// 鍵盤：← → 切換、Esc 關閉、⌘S 儲存（隱藏按鈕承接快捷鍵）
+    private var shortcuts: some View {
+        ZStack {
+            Button("") { step(-1) }.keyboardShortcut(.leftArrow, modifiers: [])
+            Button("") { step(1) }.keyboardShortcut(.rightArrow, modifiers: [])
+            Button("") { close() }.keyboardShortcut(.escape, modifiers: [])
+            Button("") { save() }.keyboardShortcut("s", modifiers: .command)
+        }
+        .opacity(0)
+        .allowsHitTesting(false)
+    }
+
+    // MARK: - 縮放
+
+    private var magnify: some Gesture {
+        MagnifyGesture()
+            .onChanged { v in scale = min(max(baseScale * v.magnification, 1), 6) }
+            .onEnded { _ in
+                baseScale = scale
+                if scale <= 1.01 { resetZoom() }
+            }
+    }
+
+    private var drag: some Gesture {
+        DragGesture()
+            .onChanged { v in
+                guard scale > 1 else { return }
+                offset = CGSize(width: baseOffset.width + v.translation.width,
+                                height: baseOffset.height + v.translation.height)
+            }
+            .onEnded { _ in baseOffset = offset }
+    }
+
+    private func toggleZoom() {
+        withAnimation(.easeOut(duration: 0.2)) {
+            if scale > 1 { resetZoom() } else { scale = 2.5; baseScale = 2.5 }
+        }
+    }
+
+    private func resetZoom() {
+        scale = 1; baseScale = 1; offset = .zero; baseOffset = .zero
+    }
+
+    // MARK: - 動作
+
+    private func prepare() {
+        telegram.download(largest?.photo, priority: 32)
+        // 預先下載左右兩張，切換時比較快
+        if let i = index {
+            for j in [i - 1, i + 1] where photos.indices.contains(j) {
+                if case .messagePhoto(let p) = photos[j].content,
+                   let big = p.photo.sizes.max(by: { $0.width * $0.height < $1.width * $1.height }) {
+                    telegram.download(big.photo, priority: 8)
+                }
+            }
+        }
+    }
+
+    private func step(_ delta: Int) {
+        guard let i = index, photos.indices.contains(i + delta) else { return }
+        currentId = photos[i + delta].id
+    }
+
+    private func close() { currentId = nil }
+
+    private func openExternally() {
+        if let path = bestAvailablePath { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
+    }
+
+    private func save() {
+        guard fullDownloaded, let path = bestAvailablePath else { return }
+        let src = URL(fileURLWithPath: path)
+        let panel = NSSavePanel()
+        let ext = src.pathExtension.isEmpty ? "jpg" : src.pathExtension
+        panel.nameFieldStringValue = "MyTG-\(message?.id ?? 0).\(ext)"
+        panel.canCreateDirectories = true
+        if panel.runModal() == .OK, let dest = panel.url {
+            try? FileManager.default.removeItem(at: dest)
+            do { try FileManager.default.copyItem(at: src, to: dest) }
+            catch { telegram.lastError = error.localizedDescription }
+        }
     }
 }

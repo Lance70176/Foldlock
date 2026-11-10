@@ -5,6 +5,7 @@ struct MyTelegramApp: App {
     @StateObject private var telegram = TelegramService()
     @StateObject private var lock = AppLockManager()
     @StateObject private var language = LanguageManager.shared
+    @AppStorage(ChatFontSize.key) private var fontSize = ChatFontSize.default
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
@@ -38,6 +39,19 @@ struct MyTelegramApp: App {
                 Button(L("立即鎖定")) { lock.lockNow() }
                     .keyboardShortcut("l", modifiers: .command)
                     .disabled(!lock.isEnabled || lock.isLocked)
+            }
+            // 顯示選單：訊息文字大小
+            CommandGroup(before: .toolbar) {
+                Button(L("放大文字")) { fontSize = ChatFontSize.clamp(fontSize + 1) }
+                    // 「+」跟「=」是同一顆鍵；綁 = 才不用多按 Shift（跟 Safari 一樣）
+                    .keyboardShortcut("=", modifiers: .command)
+                    .disabled(fontSize >= ChatFontSize.range.upperBound)
+                Button(L("縮小文字")) { fontSize = ChatFontSize.clamp(fontSize - 1) }
+                    .keyboardShortcut("-", modifiers: .command)
+                    .disabled(fontSize <= ChatFontSize.range.lowerBound)
+                Button(L("實際大小")) { fontSize = ChatFontSize.default }
+                    .keyboardShortcut("0", modifiers: .command)
+                Divider()
             }
         }
 
