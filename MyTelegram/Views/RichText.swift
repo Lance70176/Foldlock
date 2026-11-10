@@ -1,0 +1,83 @@
+import Foundation
+import SwiftUI
+import TDLibKit
+
+/// TDLib 的 FormattedText（文字＋entities）→ SwiftUI 可顯示的 AttributedString。
+/// 連結、Email、電話可點；@提及用 mytg:// 自訂連結，由聊天室在 App 內打開；
+/// 粗體、斜體、底線、刪除線、程式碼照原樣顯示。
+enum RichText {
+    /// App 內部連結：mytg://user/<username>、mytg://uid/<userId>
+    static let scheme = "mytg"
+
+    static func attributed(_ ft: FormattedText, outgoing: Bool) -> AttributedString {
+        let text = ft.text
+        var attr = AttributedString(text)
+        let utf16 = text.utf16
+
+        for e in ft.entities {
+            // entities 的 offset／length 是 UTF-16 單位
+            guard e.offset >= 0, e.length > 0, e.offset + e.length <= utf16.count else { continue }
+            let lo = String.Index(utf16Offset: e.offset, in: text)
+            let hi = String.Index(utf16Offset: e.offset + e.length, in: text)
+            guard let range = Range(lo..<hi, in: attr) else { continue }
+            let piece = String(text[lo..<hi])
+
+            switch e.type {
+            case .textEntityTypeBold:
+                attr[range].inlinePresentationIntent = merge(attr[range].inlinePresentationIntent, .stronglyEmphasized)
+            case .textEntityTypeItalic:
+                attr[range].inlinePresentationIntent = merge(attr[range].inlinePresentationIntent, .emphasized)
+            case .textEntityTypeUnderline:
+                attr[range].underlineStyle = .single
+            case .textEntityTypeStrikethrough:
+                attr[range].strikethroughStyle = .single
+            case .textEntityTypeCode, .textEntityTypePre, .textEntityTypePreCode:
+                attr[range].inlinePresentationIntent = merge(attr[range].inlinePresentationIntent, .code)
+            case .textEntityTypeUrl:
+                link(&attr, range, url(fromBare: piece), outgoing: outgoing)
+            case .textEntityTypeTextUrl(let t):
+                link(&attr, range, URL(string: t.url), outgoing: outgoing)
+            case .textEntityTypeEmailAddress:
+                link(&attr, range, URL(string: "mailto:\(piece)"), outgoing: outgoing)
+            case .textEntityTypePhoneNumber:
+                let digits = piece.filter { $0.isNumber || $0 == "+" }
+                link(&attr, range, URL(string: "tel:\(digits)"), outgoing: outgoing)
+            case .textEntityTypeMention:
+                let name = piece.hasPrefix("@") ? String(piece.dropFirst()) : piece
+                link(&attr, range, URL(string: "\(scheme)://user/\(name)"), outgoing: outgoing)
+            case .textEntityTypeMentionName(let m):
+                link(&attr, range, URL(string: "\(scheme)://uid/\(m.userId)"), outgoing: outgoing)
+            case .textEntityTypeHashtag, .textEntityTypeCashtag, .textEntityTypeBotCommand:
+                // 不開連結，只上色
+                attr[range].foregroundColor = outgoing ? .white : .accentColor
+            default:
+                break
+            }
+        }
+        return attr
+    }
+
+    private static func merge(_ a: InlinePresentationIntent?, _ b: InlinePresentationIntent) -> InlinePresentationIntent {
+        (a ?? []).union(b)
+    }
+
+    /// 自己的訊息是藍底：連結改白色加底線，否則會跟底色混在一起
+    private static func link(_ attr: inout AttributedString, _ range: Range<AttributedString.Index>,
+                             _ url: URL?, outgoing: Bool) {
+        guard let url else { return }
+        attr[range].link = url
+        if outgoing {
+            attr[range].foregroundColor = .white
+            attr[range].underlineStyle = .single
+        }
+    }
+
+    /// 「example.com/path」這種沒寫 https:// 的網址補上
+    private static func url(fromBare s: String) -> URL? {
+        let lower = s.lowercased()
+        if lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.hasPrefix("tg://") {
+            return URL(string: s)
+        }
+        return URL(string: "https://\(s)")
+    }
+}

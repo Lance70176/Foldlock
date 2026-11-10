@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import TDLibKit
+import UniformTypeIdentifiers
 
 struct ChatView: View {
     @EnvironmentObject private var telegram: TelegramService
@@ -11,16 +12,41 @@ struct ChatView: View {
     @State private var replyingTo: Message?
     /// 圖片檢視器正在看哪一則（nil = 沒開）
     @State private var viewingPhoto: Int64?
-    /// 設定 → 一般 → 訊息文字大小（⌘＋ ⌘－ ⌘0 也能調）
+    /// 設定 → 一般 → 訊息文字大小（⌘= ⌘- ⌘0 也能調）
     @AppStorage(ChatFontSize.key) private var fontSize = ChatFontSize.default
+    @FocusState private var composerFocused: Bool
+
+    // A2：待送出的附件（選檔、拖放、⌘V 貼上）
+    @State private var attachments: [URL] = []
+    @State private var dropTargeted = false
+    @State private var pasteMonitor: Any?
+
+    // A1／A7：捲動狀態
+    /// 最底部是否在畫面內（決定要不要顯示「跳到最新」、新訊息要不要自動捲到底）
+    @State private var atBottom = true
+    @State private var didInitialScroll = false
+    /// 初次定位完成後才允許「捲到頂端自動載入更早訊息」，避免一打開就觸發
+    @State private var readyForOlder = false
+    /// 打開聊天當下「已讀到哪一則」；之後的對方訊息前面放「未讀訊息」分隔線
+    @State private var unreadAnchor: Int64?
+
+    init(chat: ChatItem) {
+        self.chat = chat
+        _unreadAnchor = State(initialValue: chat.unreadCount > 0 ? chat.lastReadInboxMessageId : nil)
+    }
+
+    private var items: [Message] { telegram.messages[chat.id] ?? [] }
 
     /// 這個聊天裡的圖片訊息，給檢視器左右切換用
     private var photoMessages: [Message] {
         items.filter { if case .messagePhoto = $0.content { return true } else { return false } }
     }
-    @FocusState private var composerFocused: Bool
 
-    private var items: [Message] { telegram.messages[chat.id] ?? [] }
+    /// 第一則未讀（對方發的、id 大於打開時的已讀位置）
+    private var firstUnreadId: Int64? {
+        guard let anchor = unreadAnchor else { return nil }
+        return items.first { !$0.isOutgoing && $0.id > anchor }?.id
+    }
 
     /// 發送者顯示名稱：自己發的顯示「你」
     private func displayName(of m: Message) -> String {
@@ -44,12 +70,69 @@ struct ChatView: View {
         return next.isOutgoing != m.isOutgoing || telegram.senderKey(of: next) != telegram.senderKey(of: m)
     }
 
+    /// 跟上一則不同天 → 顯示日期分隔線
+    private func needsDateHeader(_ i: Int) -> Bool {
+        guard i > 0 else { return true }
+        return !Calendar.current.isDate(items[i - 1].dateValue, inSameDayAs: items[i].dateValue)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 6) {
-                        ForEach(Array(items.enumerated()), id: \.element.id) { i, m in
+            messageList
+            Divider()
+            if let r = replyingTo { replyBar(r) }
+            if !attachments.isEmpty { attachmentTray }
+            composer
+        }
+        .overlay {
+            if dropTargeted {
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 3, dash: [8]))
+                    .background(Color.accentColor.opacity(0.08))
+                    .overlay(Label(L("放開以加入附件"), systemImage: "paperclip").font(.title3.bold()))
+                    .padding(8)
+                    .allowsHitTesting(false)
+            }
+        }
+        .onDrop(of: [.fileURL, .image], isTargeted: $dropTargeted, perform: handleDrop)
+        .overlay {
+            if viewingPhoto != nil {
+                PhotoViewer(photos: photoMessages, currentId: $viewingPhoto)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: viewingPhoto != nil)
+        // A4：@提及用 mytg:// 連結，在 App 內打開；其他連結交給系統（瀏覽器、郵件…）
+        .environment(\.openURL, OpenURLAction { url in
+            guard url.scheme == RichText.scheme else { return .systemAction }
+            let value = url.pathComponents.dropFirst().first ?? ""
+            switch url.host {
+            case "user": Task { await telegram.openUsername(value) }
+            case "uid": if let id = Int64(value) { Task { await telegram.openUser(id) } }
+            default: break
+            }
+            return .handled
+        })
+        .navigationTitle(telegram.isSavedMessages(chat.id) ? L("儲存的訊息") : chat.title)
+        .task { await telegram.open(chatId: chat.id) }
+        .onAppear(perform: installPasteMonitor)
+        .onDisappear {
+            removePasteMonitor()
+            Task { await telegram.close(chatId: chat.id) }
+        }
+    }
+
+    // MARK: - 訊息列表（A1 載入更早、A7 分隔線與跳到最新）
+
+    private var messageList: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 6) {
+                    olderLoader(proxy)
+                    ForEach(Array(items.enumerated()), id: \.element.id) { i, m in
+                        VStack(spacing: 6) {
+                            if needsDateHeader(i) { DateSeparator(date: m.dateValue) }
+                            if m.id == firstUnreadId { UnreadSeparator() }
                             Bubble(
                                 message: m,
                                 sender: chat.id > 0 ? nil : telegram.senderName(of: m),
@@ -66,87 +149,323 @@ struct ChatView: View {
                                 },
                                 onOpenPhoto: { viewingPhoto = m.id }
                             )
-                            .id(m.id)
                         }
+                        .id(m.id)
                     }
-                    .padding(12)
+                    // 底部哨兵：看得到 = 在最底部
+                    Color.clear.frame(height: 1)
+                        .id("bottom")
+                        .onAppear { atBottom = true }
+                        .onDisappear { atBottom = false }
                 }
-                .onAppear { scrollToBottom(proxy, animated: false) }
-                .onChange(of: items.last?.id) { _, _ in
+                .padding(12)
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if !atBottom { jumpToLatest(proxy) }
+            }
+            .onAppear { initialScrollIfNeeded(proxy) }
+            .onChange(of: items.last?.id) { _, _ in
+                if !didInitialScroll {
+                    initialScrollIfNeeded(proxy)
+                } else if atBottom || items.last?.isOutgoing == true {
+                    // 只有在底部、或自己剛發訊息時才自動捲到底；往上看舊訊息時不打擾
                     scrollToBottom(proxy, animated: true)
-                    Task { await telegram.markRead(chatId: chat.id) }
                 }
-            }
-
-            Divider()
-
-            if let r = replyingTo {
-                HStack(spacing: 10) {
-                    Image(systemName: "arrowshape.turn.up.left.fill").foregroundStyle(.tint)
-                    RoundedRectangle(cornerRadius: 1.5).fill(.tint).frame(width: 3)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(L("回覆 %@", displayName(of: r))).font(.caption.bold()).foregroundStyle(.tint)
-                        Text(r.content.previewText).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    Spacer()
-                    Button {
-                        replyingTo = nil
-                    } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.borderless)
-                    // 圖片檢視器開著時，Esc 留給檢視器關閉用
-                    .keyboardShortcut(viewingPhoto == nil ? KeyboardShortcut(.escape, modifiers: []) : nil)
-                    .help(L("取消回覆"))
-                }
-                .frame(height: 34)
-                .padding(.horizontal, 12).padding(.top, 8)
-            }
-
-            HStack(spacing: 8) {
-                TextField(L("輸入訊息…"), text: $draft, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: fontSize))
-                    .lineLimit(1...6)
-                    .focused($composerFocused)
-                    .onSubmit(send)
-                Button(action: send) {
-                    Image(systemName: "paperplane.fill")
-                }
-                .buttonStyle(.borderless)
-                .keyboardShortcut(.return, modifiers: .command)
-                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            .padding(12)
-        }
-        .overlay {
-            if viewingPhoto != nil {
-                PhotoViewer(photos: photoMessages, currentId: $viewingPhoto)
-                    .transition(.opacity)
+                if atBottom { Task { await telegram.markRead(chatId: chat.id) } }
             }
         }
-        .animation(.easeOut(duration: 0.15), value: viewingPhoto != nil)
-        .navigationTitle(telegram.isSavedMessages(chat.id) ? L("儲存的訊息") : chat.title)
-        .task { await telegram.open(chatId: chat.id) }
-        .onDisappear { Task { await telegram.close(chatId: chat.id) } }
     }
 
-    private func send() {
-        let text = draft
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        let replyId = replyingTo?.id
-        draft = ""
-        replyingTo = nil
-        lock.noteActivity() // 有傳出訊息 → 自動上鎖重新計時
-        Task { await telegram.send(text: text, to: chat.id, replyTo: replyId) }
+    /// 最上方：還有更早的訊息就顯示載入列；捲到這裡自動載入
+    @ViewBuilder
+    private func olderLoader(_ proxy: ScrollViewProxy) -> some View {
+        if !items.isEmpty, !telegram.reachedStart.contains(chat.id) {
+            Group {
+                if telegram.loadingOlder.contains(chat.id) {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button(L("載入更早的訊息")) { loadOlder(proxy) }
+                        .buttonStyle(.borderless)
+                        .font(.caption)
+                }
+            }
+            .frame(height: 28)
+            .onAppear { if readyForOlder { loadOlder(proxy) } }
+        }
+    }
+
+    private func loadOlder(_ proxy: ScrollViewProxy) {
+        let anchor = items.first?.id
+        Task {
+            await telegram.loadOlder(chatId: chat.id)
+            // 舊訊息插在上方後，維持原本看的位置（不要跳）
+            if let anchor { proxy.scrollTo(anchor, anchor: .top) }
+        }
+    }
+
+    /// 第一次有訊息時定位：有未讀就停在「未讀訊息」，否則到底部
+    private func initialScrollIfNeeded(_ proxy: ScrollViewProxy) {
+        guard !didInitialScroll, !items.isEmpty else { return }
+        didInitialScroll = true
+        if let first = firstUnreadId {
+            proxy.scrollTo(first, anchor: .top)
+        } else {
+            scrollToBottom(proxy, animated: false)
+        }
+        Task {
+            try? await Task.sleep(for: .milliseconds(800))
+            readyForOlder = true
+            await telegram.markRead(chatId: chat.id)
+        }
+    }
+
+    private func jumpToLatest(_ proxy: ScrollViewProxy) -> some View {
+        Button {
+            scrollToBottom(proxy, animated: true)
+        } label: {
+            Image(systemName: "chevron.down")
+                .font(.system(size: 15, weight: .semibold))
+                .frame(width: 38, height: 38)
+                .background(Circle().fill(.regularMaterial))
+                .overlay(Circle().strokeBorder(.separator))
+                .overlay(alignment: .top) {
+                    if chat.unreadCount > 0 {
+                        Text(chat.unreadCount > 99 ? "99+" : "\(chat.unreadCount)")
+                            .font(.caption2.bold()).foregroundStyle(.white)
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(Capsule().fill(Color.accentColor))
+                            .offset(y: -10)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .help(L("跳到最新訊息"))
+        .padding(16)
+        .transition(.opacity)
     }
 
     private func scrollToBottom(_ proxy: ScrollViewProxy, animated: Bool) {
-        guard let last = items.last?.id else { return }
         if animated {
-            withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(last, anchor: .bottom) }
+            withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
         } else {
-            proxy.scrollTo(last, anchor: .bottom)
+            proxy.scrollTo("bottom", anchor: .bottom)
+        }
+    }
+
+    // MARK: - 回覆列
+
+    private func replyBar(_ r: Message) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "arrowshape.turn.up.left.fill").foregroundStyle(.tint)
+            RoundedRectangle(cornerRadius: 1.5).fill(.tint).frame(width: 3)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(L("回覆 %@", displayName(of: r))).font(.caption.bold()).foregroundStyle(.tint)
+                Text(r.content.previewText).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer()
+            Button {
+                replyingTo = nil
+            } label: {
+                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+            }
+            .buttonStyle(.borderless)
+            // 圖片檢視器開著時，Esc 留給檢視器關閉用
+            .keyboardShortcut(viewingPhoto == nil ? KeyboardShortcut(.escape, modifiers: []) : nil)
+            .help(L("取消回覆"))
+        }
+        .frame(height: 34)
+        .padding(.horizontal, 12).padding(.top, 8)
+    }
+
+    // MARK: - 附件（A2）
+
+    private var attachmentTray: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                ForEach(attachments, id: \.self) { url in
+                    AttachmentChip(url: url) { attachments.removeAll { $0 == url } }
+                }
+            }
+            .padding(.horizontal, 12).padding(.top, 10)
+        }
+        .frame(height: 96)
+    }
+
+    private var composer: some View {
+        HStack(spacing: 8) {
+            Button(action: pickFiles) {
+                Image(systemName: "paperclip").font(.system(size: 15))
+            }
+            .buttonStyle(.borderless)
+            .help(L("附加圖片或檔案"))
+
+            TextField(attachments.isEmpty ? L("輸入訊息…") : L("加上說明…"), text: $draft, axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(.system(size: fontSize))
+                .lineLimit(1...6)
+                .focused($composerFocused)
+                .onSubmit(send)
+            Button(action: send) {
+                Image(systemName: "paperplane.fill")
+            }
+            .buttonStyle(.borderless)
+            .keyboardShortcut(.return, modifiers: .command)
+            .disabled(!canSend)
+        }
+        .padding(12)
+    }
+
+    private var canSend: Bool {
+        !attachments.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func send() {
+        guard canSend else { return }
+        let text = draft
+        let files = attachments
+        let replyId = replyingTo?.id
+        draft = ""
+        attachments = []
+        replyingTo = nil
+        lock.noteActivity() // 有傳出訊息 → 自動上鎖重新計時
+        Task {
+            if files.isEmpty {
+                await telegram.send(text: text, to: chat.id, replyTo: replyId)
+            } else {
+                await telegram.sendFiles(files, caption: text, to: chat.id, replyTo: replyId)
+            }
+        }
+    }
+
+    private func pickFiles() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.message = L("選擇要傳送的圖片或檔案")
+        if panel.runModal() == .OK { addAttachments(panel.urls) }
+    }
+
+    private func addAttachments(_ urls: [URL]) {
+        for u in urls where !attachments.contains(u) { attachments.append(u) }
+        composerFocused = true
+    }
+
+    private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
+        for p in providers {
+            if p.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                _ = p.loadObject(ofClass: URL.self) { url, _ in
+                    if let url { DispatchQueue.main.async { addAttachments([url]) } }
+                }
+            } else if p.canLoadObject(ofClass: NSImage.self) {
+                // 從瀏覽器等拖進來的圖片（沒有檔案）→ 存成暫存 PNG
+                _ = p.loadObject(ofClass: NSImage.self) { obj, _ in
+                    guard let img = obj as? NSImage else { return }
+                    DispatchQueue.main.async {
+                        if let url = TelegramService.writePastedImage(img) { addAttachments([url]) }
+                    }
+                }
+            }
+        }
+        return true
+    }
+
+    /// ⌘V：剪貼簿是檔案或圖片（截圖）時加成附件；是文字就照常貼進輸入框
+    private func installPasteMonitor() {
+        guard pasteMonitor == nil else { return }
+        pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+                  event.charactersIgnoringModifiers == "v",
+                  viewingPhoto == nil, !lock.isLocked else { return event }
+            let pb = NSPasteboard.general
+            if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+               !urls.isEmpty {
+                addAttachments(urls)
+                return nil
+            }
+            if pb.string(forType: .string) == nil,
+               let img = NSImage(pasteboard: pb),
+               let url = TelegramService.writePastedImage(img) {
+                addAttachments([url])
+                return nil
+            }
+            return event
+        }
+    }
+
+    private func removePasteMonitor() {
+        if let m = pasteMonitor { NSEvent.removeMonitor(m) }
+        pasteMonitor = nil
+    }
+}
+
+/// 日期分隔線：今天／昨天／日期
+private struct DateSeparator: View {
+    let date: Foundation.Date
+
+    var body: some View {
+        Group {
+            if Calendar.current.isDateInToday(date) {
+                Text(L("今天"))
+            } else if Calendar.current.isDateInYesterday(date) {
+                Text(L("昨天"))
+            } else if Calendar.current.isDate(date, equalTo: .now, toGranularity: .year) {
+                Text(date, format: .dateTime.month().day().weekday(.abbreviated))
+            } else {
+                Text(date, format: .dateTime.year().month().day())
+            }
+        }
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 10).padding(.vertical, 3)
+        .background(Capsule().fill(.quaternary))
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
+    }
+}
+
+/// 「未讀訊息」分隔線
+private struct UnreadSeparator: View {
+    var body: some View {
+        HStack(spacing: 10) {
+            Rectangle().fill(Color.accentColor.opacity(0.4)).frame(height: 1)
+            Text(L("未讀訊息")).font(.caption.bold()).foregroundStyle(.tint)
+            Rectangle().fill(Color.accentColor.opacity(0.4)).frame(height: 1)
+        }
+        .padding(.vertical, 6)
+    }
+}
+
+/// 待送出的附件縮圖：圖片顯示縮圖，其他顯示檔案圖示；右上角 × 移除
+private struct AttachmentChip: View {
+    let url: URL
+    let onRemove: () -> Void
+
+    private var isImage: Bool {
+        UTType(filenameExtension: url.pathExtension.lowercased())?.conforms(to: .image) ?? false
+    }
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Group {
+                if isImage, let img = NSImage(contentsOf: url) {
+                    Image(nsImage: img).resizable().scaledToFill()
+                } else {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().scaledToFit().padding(8)
+                }
+            }
+            .frame(width: 64, height: 64)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(alignment: .topTrailing) {
+                Button(action: onRemove) {
+                    Image(systemName: "xmark.circle.fill")
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, .black.opacity(0.6))
+                }
+                .buttonStyle(.plain)
+                .offset(x: 6, y: -6)
+            }
+            Text(url.lastPathComponent).font(.caption2).lineLimit(1).frame(width: 72)
         }
     }
 }
@@ -201,6 +520,14 @@ private struct Bubble: View {
         }
     }
 
+    /// 泡泡內文：文字訊息套用格式（連結可點、粗體…），其他類型用預覽文字
+    private var bodyText: AttributedString {
+        if case .messageText(let t) = message.content {
+            return RichText.attributed(t.text, outgoing: outgoing)
+        }
+        return AttributedString(message.content.previewText)
+    }
+
     /// 可複製的文字：一般訊息的內容或圖片／影片的說明
     private var copyText: String {
         switch message.content {
@@ -245,15 +572,15 @@ private struct Bubble: View {
     private var bubble: some View {
         switch message.content {
         case .messagePhoto(let p):
-            mediaBubble(caption: p.caption.text) { PhotoView(photo: p.photo, onOpen: onOpenPhoto) }
+            mediaBubble(caption: p.caption) { PhotoView(photo: p.photo, onOpen: onOpenPhoto) }
         case .messageVideo(let v):
-            mediaBubble(caption: v.caption.text) {
+            mediaBubble(caption: v.caption) {
                 VideoThumbView(kind: .video(duration: v.video.duration),
                                thumbnail: v.video.thumbnail, minithumbnail: v.video.minithumbnail,
                                file: v.video.video, width: v.video.width, height: v.video.height)
             }
         case .messageAnimation(let a):
-            mediaBubble(caption: a.caption.text) {
+            mediaBubble(caption: a.caption) {
                 VideoThumbView(kind: .gif,
                                thumbnail: a.animation.thumbnail, minithumbnail: a.animation.minithumbnail,
                                file: a.animation.animation, width: a.animation.width, height: a.animation.height)
@@ -279,14 +606,14 @@ private struct Bubble: View {
     }
 
     /// 圖片／影片／GIF：媒體在上、說明文字＋時間在下，泡泡內距較小
-    private func mediaBubble<Media: View>(caption: String, @ViewBuilder media: () -> Media) -> some View {
+    private func mediaBubble<Media: View>(caption: FormattedText, @ViewBuilder media: () -> Media) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             senderLabel.padding(.horizontal, 6).padding(.top, 2)
             replyHeader
             media()
             BubbleContentLayout(maxWidth: 320) {
-                if !caption.isEmpty {
-                    Text(caption)
+                if !caption.text.isEmpty {
+                    Text(RichText.attributed(caption, outgoing: outgoing))
                         .font(.system(size: fontSize))
                         .multilineTextAlignment(.leading)
                 }
@@ -315,7 +642,7 @@ private struct Bubble: View {
             replyHeader
             // 泡泡寬度貼合內容：文字與「時間＋打勾」取較寬者，不再撐滿整行
             BubbleContentLayout(maxWidth: 540) {
-                Text(message.content.previewText)
+                Text(bodyText)
                     .font(.system(size: fontSize))
                     .multilineTextAlignment(.leading)
                 meta

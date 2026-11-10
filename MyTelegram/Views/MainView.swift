@@ -53,6 +53,15 @@ struct MainView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        // 點系統通知、點 @提及 → 切到那個聊天
+        .onReceive(NotificationCenter.default.publisher(for: .openChat)) { note in
+            guard let id = note.userInfo?["chatId"] as? Int64 else { return }
+            search = ""
+            if let chat = telegram.chats[id], chat.positions[list] == nil {
+                list = chat.positions[.archive] != nil ? .archive : .main
+            }
+            selection = id
+        }
         .onChange(of: list) { _, new in
             Task { await telegram.loadAllChats(in: new) }
         }

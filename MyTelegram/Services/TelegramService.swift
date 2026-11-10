@@ -56,6 +56,8 @@ struct ChatItem: Identifiable, Equatable {
     var lastReadOutboxMessageId: Int64
     /// 聊天頭像（small 版本約 160x160）
     var photo: ChatPhotoInfo?
+    /// 我已讀到的最後一則訊息 id（開聊天時用來放「未讀訊息」分隔線）
+    var lastReadInboxMessageId: Int64 = 0
 }
 
 /// 自己發出的訊息狀態（對應官方 App 的時鐘、✓、✓✓、驚嘆號）
@@ -70,13 +72,26 @@ enum OutgoingStatus {
 final class TelegramService: ObservableObject {
     @Published private(set) var authStep: AuthStep = .starting
     @Published private(set) var chats: [Int64: ChatItem] = [:]
-    @Published private(set) var messages: [Int64: [Message]] = [:]
+    @Published var messages: [Int64: [Message]] = [:]
     @Published private(set) var users: [Int64: User] = [:]
     @Published private(set) var me: User?
     @Published var lastError: String?
 
+    // A1：載入更早訊息
+    @Published var loadingOlder = Set<Int64>()
+    /// 已經載到聊天最開頭的聊天
+    @Published var reachedStart = Set<Int64>()
+
+    // A3：通知
+    /// 目前開著的聊天（App 在前景且開著這個聊天時不跳通知）
+    var activeChatId: Int64?
+    /// 由 App 提供：現在要不要隱藏通知內容（App 鎖鎖定中）
+    var shouldHideNotificationContent: () -> Bool = { false }
+    /// 主列表未讀（未靜音）訊息數，顯示在 Dock 圖示
+    @Published var dockUnread = 0
+
     private let manager: TDLibClientManager
-    private var client: TDLibClient!
+    private(set) var client: TDLibClient!
     private var loadingLists = Set<ChatListKey>()
 
     /// 已下載完成的檔案：TDLib file id → 本機路徑（頭像、圖片）
@@ -152,7 +167,8 @@ final class TelegramService: ObservableObject {
                 unreadCount: c.unreadCount,
                 positions: [:],
                 lastReadOutboxMessageId: c.lastReadOutboxMessageId,
-                photo: c.photo
+                photo: c.photo,
+                lastReadInboxMessageId: c.lastReadInboxMessageId
             )
             applyPositions(c.positions, chatId: c.id)
 
@@ -186,6 +202,7 @@ final class TelegramService: ObservableObject {
 
         case .updateChatReadInbox(let u):
             chats[u.chatId]?.unreadCount = u.unreadCount
+            chats[u.chatId]?.lastReadInboxMessageId = u.lastReadInboxMessageId
 
         case .updateChatReadOutbox(let u):
             // 對方讀了我的訊息 → ✓ 變 ✓✓
@@ -202,6 +219,15 @@ final class TelegramService: ObservableObject {
 
         case .updateMessageSendFailed(let u):
             replace(oldId: u.oldMessageId, with: u.message)
+
+        case .updateNotificationGroup(let u):
+            NotificationManager.shared.handle(u, service: self)
+
+        case .updateUnreadMessageCount(let u):
+            if case .chatListMain = u.chatList {
+                dockUnread = u.unreadUnmutedCount
+                NotificationManager.shared.updateDockBadge(u.unreadUnmutedCount)
+            }
 
         case .updateUser(let u):
             users[u.user.id] = u.user
@@ -334,6 +360,7 @@ final class TelegramService: ObservableObject {
 
     private func onReady() async {
         me = try? await client.getMe()
+        await enableNotifications()
         await loadAllChats(in: .main)
         // 封存列表也載一次，「封存的聊天」入口才知道有沒有東西、未讀幾個
         await loadAllChats(in: .archive)
@@ -389,6 +416,7 @@ final class TelegramService: ObservableObject {
     // MARK: - Chat actions
 
     func open(chatId: Int64) async {
+        activeChatId = chatId
         _ = try? await client.openChat(chatId: chatId)
         if messages[chatId] == nil {
             await loadHistory(chatId: chatId)
@@ -397,6 +425,7 @@ final class TelegramService: ObservableObject {
     }
 
     func close(chatId: Int64) async {
+        if activeChatId == chatId { activeChatId = nil }
         _ = try? await client.closeChat(chatId: chatId)
     }
 
@@ -533,7 +562,7 @@ final class TelegramService: ObservableObject {
         }
     }
 
-    private func record(_ file: File) {
+    func record(_ file: File) {
         guard file.local.isDownloadingCompleted, !file.local.path.isEmpty,
               filePaths[file.id] != file.local.path else { return }
         filePaths[file.id] = file.local.path
@@ -576,7 +605,7 @@ final class TelegramService: ObservableObject {
         return nil
     }
 
-    private func report(_ error: Swift.Error) {
+    func report(_ error: Swift.Error) {
         if let e = error as? TDLibKit.Error {
             lastError = "\(e.message)（\(e.code)）"
         } else {

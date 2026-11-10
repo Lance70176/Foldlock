@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 
 @main
 struct MyTelegramApp: App {
@@ -31,6 +32,8 @@ struct MyTelegramApp: App {
                 appDelegate.telegram = telegram
                 // 輸入自動登出密碼 → 登出 Telegram（並刪除本機資料）
                 lock.onDuress = { await telegram.logOut() }
+                // App 鎖鎖定中，通知不顯示是誰、說了什麼
+                telegram.shouldHideNotificationContent = { lock.isLocked }
             }
         }
         .windowToolbarStyle(.unified)
@@ -69,6 +72,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var telegram: TelegramService?
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    /// 點系統通知要能回到 App 並打開該聊天
+    @MainActor
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        UNUserNotificationCenter.current().delegate = NotificationManager.shared
+    }
 
     /// 結束前讓 TDLib 正常關閉資料庫，避免下次啟動資料庫損壞
     @MainActor
