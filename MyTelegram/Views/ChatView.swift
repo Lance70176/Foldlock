@@ -30,6 +30,17 @@ struct ChatView: View {
     /// 打開聊天當下「已讀到哪一則」；之後的對方訊息前面放「未讀訊息」分隔線
     @State private var unreadAnchor: Int64?
 
+    // A5：編輯、刪除
+    @State private var editing: Message?
+    /// 進入編輯前輸入框的內容（編輯完或取消後還原）
+    @State private var draftBeforeEdit = ""
+    @State private var deleting: Message?
+    @State private var deleteProps: MessageProperties?
+
+    // A9／A10：草稿儲存與「正在輸入」節流
+    @State private var draftSaveTask: Task<Void, Never>?
+    @State private var lastTypingSent = Foundation.Date.distantPast
+
     init(chat: ChatItem) {
         self.chat = chat
         _unreadAnchor = State(initialValue: chat.unreadCount > 0 ? chat.lastReadInboxMessageId : nil)
@@ -80,7 +91,7 @@ struct ChatView: View {
         VStack(spacing: 0) {
             messageList
             Divider()
-            if let r = replyingTo { replyBar(r) }
+            if let e = editing { editBar(e) } else if let r = replyingTo { replyBar(r) }
             if !attachments.isEmpty { attachmentTray }
             composer
         }
@@ -114,11 +125,41 @@ struct ChatView: View {
             return .handled
         })
         .navigationTitle(telegram.isSavedMessages(chat.id) ? L("儲存的訊息") : chat.title)
+        .navigationSubtitle(telegram.subtitle(chatId: chat.id))
+        .confirmationDialog(
+            L("刪除訊息？"),
+            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil; deleteProps = nil } }),
+            titleVisibility: .visible
+        ) {
+            if let m = deleting, let p = deleteProps {
+                if p.canBeDeletedForAllUsers {
+                    Button(L("為所有人刪除"), role: .destructive) { Task { await telegram.delete(m, revoke: true) } }
+                }
+                if p.canBeDeletedOnlyForSelf {
+                    Button(p.canBeDeletedForAllUsers ? L("只為我刪除") : L("刪除"), role: .destructive) {
+                        Task { await telegram.delete(m, revoke: false) }
+                    }
+                }
+            }
+            Button(L("取消"), role: .cancel) {}
+        }
         .task { await telegram.open(chatId: chat.id) }
-        .onAppear(perform: installPasteMonitor)
+        .onAppear {
+            installPasteMonitor()
+            // A9：帶入雲端草稿
+            if draft.isEmpty { draft = telegram.chats[chat.id]?.draftText ?? "" }
+            telegram.loadMemberCount(chatId: chat.id)
+        }
+        .onChange(of: draft) { _, new in draftChanged(new) }
         .onDisappear {
             removePasteMonitor()
-            Task { await telegram.close(chatId: chat.id) }
+            draftSaveTask?.cancel()
+            let text = editing == nil ? draft : draftBeforeEdit
+            let replyId = replyingTo?.id
+            Task {
+                await telegram.saveDraft(chatId: chat.id, text: text, replyTo: replyId)
+                await telegram.close(chatId: chat.id)
+            }
         }
     }
 
@@ -147,7 +188,9 @@ struct ChatView: View {
                                 onJumpToReply: { id in
                                     withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
                                 },
-                                onOpenPhoto: { viewingPhoto = m.id }
+                                onOpenPhoto: { viewingPhoto = m.id },
+                                onEdit: m.isOutgoing && Self.isText(m) ? { beginEdit(m) } : nil,
+                                onDelete: { beginDelete(m) }
                             )
                         }
                         .id(m.id)
@@ -252,6 +295,86 @@ struct ChatView: View {
         }
     }
 
+    // MARK: - A5 編輯、刪除
+
+    static func isText(_ m: Message) -> Bool {
+        if case .messageText = m.content { return true }
+        return false
+    }
+
+    private func beginEdit(_ m: Message) {
+        guard case .messageText(let t) = m.content else { return }
+        Task {
+            guard let p = await telegram.properties(of: m), p.canBeEdited else {
+                telegram.lastError = L("這則訊息已經不能編輯了")
+                return
+            }
+            if editing == nil { draftBeforeEdit = draft }
+            replyingTo = nil
+            editing = m
+            draft = t.text.text
+            composerFocused = true
+        }
+    }
+
+    private func cancelEdit() {
+        editing = nil
+        draft = draftBeforeEdit
+    }
+
+    private func beginDelete(_ m: Message) {
+        Task {
+            guard let p = await telegram.properties(of: m),
+                  p.canBeDeletedForAllUsers || p.canBeDeletedOnlyForSelf else {
+                telegram.lastError = L("這則訊息不能刪除")
+                return
+            }
+            deleteProps = p
+            deleting = m
+        }
+    }
+
+    private func editBar(_ m: Message) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "pencil").foregroundStyle(.tint)
+            RoundedRectangle(cornerRadius: 1.5).fill(.tint).frame(width: 3)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(L("編輯訊息")).font(.caption.bold()).foregroundStyle(.tint)
+                Text(m.content.previewText).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer()
+            Button(action: cancelEdit) {
+                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+            }
+            .buttonStyle(.borderless)
+            .keyboardShortcut(viewingPhoto == nil ? KeyboardShortcut(.escape, modifiers: []) : nil)
+            .help(L("取消編輯"))
+        }
+        .frame(height: 34)
+        .padding(.horizontal, 12).padding(.top, 8)
+    }
+
+    // MARK: - A9 草稿、A10 正在輸入
+
+    private func draftChanged(_ text: String) {
+        guard editing == nil else { return }
+        // 告訴對方「正在輸入」：最多每 5 秒送一次。
+        // 剛帶入的雲端草稿（內容沒變）不算打字，否則一打開聊天對方就看到「正在輸入」
+        let isLoadedDraft = text == (telegram.chats[chat.id]?.draftText ?? "")
+        if !text.isEmpty, !isLoadedDraft, Foundation.Date().timeIntervalSince(lastTypingSent) > 5 {
+            lastTypingSent = Foundation.Date()
+            telegram.sendTyping(chatId: chat.id)
+        }
+        // 停止打字 1.5 秒後存草稿（雲端同步）
+        draftSaveTask?.cancel()
+        let replyId = replyingTo?.id
+        draftSaveTask = Task {
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard !Task.isCancelled else { return }
+            await telegram.saveDraft(chatId: chat.id, text: text, replyTo: replyId)
+        }
+    }
+
     // MARK: - 回覆列
 
     private func replyBar(_ r: Message) -> some View {
@@ -320,6 +443,13 @@ struct ChatView: View {
     }
 
     private func send() {
+        if let e = editing {
+            let text = draft
+            draft = draftBeforeEdit
+            editing = nil
+            Task { await telegram.edit(e, text: text) }
+            return
+        }
         guard canSend else { return }
         let text = draft
         let files = attachments
@@ -483,6 +613,9 @@ private struct Bubble: View {
     let onReply: () -> Void
     let onJumpToReply: (Int64) -> Void
     let onOpenPhoto: () -> Void
+    /// 自己的文字訊息才有
+    let onEdit: (() -> Void)?
+    let onDelete: () -> Void
 
     @AppStorage(ChatFontSize.key) private var fontSize = ChatFontSize.default
 
@@ -515,6 +648,15 @@ private struct Bubble: View {
                         Label(L("複製文字"), systemImage: "doc.on.doc")
                     }
                     .disabled(copyText.isEmpty)
+                    if let onEdit {
+                        Button(action: onEdit) {
+                            Label(L("編輯"), systemImage: "pencil")
+                        }
+                    }
+                    Divider()
+                    Button(role: .destructive, action: onDelete) {
+                        Label(L("刪除"), systemImage: "trash")
+                    }
                 }
             if !outgoing { Spacer(minLength: 80) }
         }
@@ -593,6 +735,18 @@ private struct Bubble: View {
                                file: n.videoNote.video, width: n.videoNote.length, height: n.videoNote.length)
                 floatingMeta
             }
+        case .messageDocument(let d):
+            fileBubble(caption: d.caption) {
+                FileRow(file: d.document.document, name: d.document.fileName, icon: nil,
+                        mimeType: d.document.mimeType, outgoing: outgoing)
+            }
+        case .messageAudio(let a):
+            fileBubble(caption: a.caption) {
+                FileRow(file: a.audio.audio,
+                        name: [a.audio.performer, a.audio.title].filter { !$0.isEmpty }.joined(separator: " – ")
+                            .nonEmpty ?? a.audio.fileName,
+                        icon: "music.note", mimeType: a.audio.mimeType, outgoing: outgoing)
+            }
         case .messageSticker(let s):
             // 貼圖：官方 App 也不加泡泡底色
             VStack(alignment: outgoing ? .trailing : .leading, spacing: 4) {
@@ -622,6 +776,25 @@ private struct Bubble: View {
             .padding(.horizontal, 6).padding(.bottom, 2)
         }
         .padding(4)
+        .modifier(BubbleBackground(outgoing: outgoing))
+    }
+
+    /// 檔案／音樂：檔案列在上、說明＋時間在下
+    private func fileBubble<Content: View>(caption: FormattedText, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            senderLabel
+            replyHeader
+            content()
+            BubbleContentLayout(maxWidth: 320) {
+                if !caption.text.isEmpty {
+                    Text(RichText.attributed(caption, outgoing: outgoing))
+                        .font(.system(size: fontSize))
+                        .multilineTextAlignment(.leading)
+                }
+                meta
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
         .modifier(BubbleBackground(outgoing: outgoing))
     }
 
@@ -661,6 +834,7 @@ private struct Bubble: View {
 
     private var meta: some View {
         HStack(spacing: 4) {
+            if message.editDate > 0 { Text(L("已編輯")).font(.caption2) }
             Text(message.dateValue, format: .dateTime.hour().minute())
                 .font(.caption2)
             if let status {

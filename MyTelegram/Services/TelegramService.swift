@@ -58,6 +58,22 @@ struct ChatItem: Identifiable, Equatable {
     var photo: ChatPhotoInfo?
     /// 我已讀到的最後一則訊息 id（開聊天時用來放「未讀訊息」分隔線）
     var lastReadInboxMessageId: Int64 = 0
+    /// A9：雲端同步的草稿文字
+    var draftText: String = ""
+    /// B2：靜音設定（useDefaultMute 時看同類聊天的預設值）
+    var muteFor: Int = 0
+    var useDefaultMute: Bool = true
+    /// B2：有人 @我 還沒讀的數量
+    var unreadMentionCount: Int = 0
+    /// 私聊／群組／頻道（決定副標題、靜音預設值）
+    var type: ChatType? = nil
+}
+
+/// A10：某人在某聊天正在做的動作（輸入、傳照片…）
+struct TypingEntry: Equatable {
+    let senderId: Int64
+    let action: ChatAction
+    let at: Foundation.Date
 }
 
 /// 自己發出的訊息狀態（對應官方 App 的時鐘、✓、✓✓、驚嘆號）
@@ -71,7 +87,7 @@ enum OutgoingStatus {
 @MainActor
 final class TelegramService: ObservableObject {
     @Published private(set) var authStep: AuthStep = .starting
-    @Published private(set) var chats: [Int64: ChatItem] = [:]
+    @Published var chats: [Int64: ChatItem] = [:]
     @Published var messages: [Int64: [Message]] = [:]
     @Published private(set) var users: [Int64: User] = [:]
     @Published private(set) var me: User?
@@ -89,6 +105,16 @@ final class TelegramService: ObservableObject {
     var shouldHideNotificationContent: () -> Bool = { false }
     /// 主列表未讀（未靜音）訊息數，顯示在 Dock 圖示
     @Published var dockUnread = 0
+
+    // A10：正在輸入、上線狀態、群組人數
+    @Published var typing: [Int64: [Int64: TypingEntry]] = [:]
+    @Published var userStatus: [Int64: UserStatus] = [:]
+    @Published var supergroupMembers: [Int64: Int] = [:]
+    @Published var basicGroupMembers: [Int64: Int] = [:]
+    // B2：私聊／群組／頻道各自的預設靜音秒數
+    @Published var scopeMuteFor: [String: Int] = [:]
+    // A13：下載進度（0–1）
+    @Published var fileProgress: [Int: Double] = [:]
 
     private let manager: TDLibClientManager
     private(set) var client: TDLibClient!
@@ -168,7 +194,12 @@ final class TelegramService: ObservableObject {
                 positions: [:],
                 lastReadOutboxMessageId: c.lastReadOutboxMessageId,
                 photo: c.photo,
-                lastReadInboxMessageId: c.lastReadInboxMessageId
+                lastReadInboxMessageId: c.lastReadInboxMessageId,
+                draftText: Self.draftText(c.draftMessage),
+                muteFor: c.notificationSettings.muteFor,
+                useDefaultMute: c.notificationSettings.useDefaultMuteFor,
+                unreadMentionCount: c.unreadMentionCount,
+                type: c.type
             )
             applyPositions(c.positions, chatId: c.id)
 
@@ -189,6 +220,13 @@ final class TelegramService: ObservableObject {
 
         case .updateFile(let u):
             record(u.file)
+            let f = u.file
+            if f.local.isDownloadingCompleted {
+                fileProgress[f.id] = nil
+            } else if f.local.isDownloadingActive {
+                let total = max(f.expectedSize, f.size)
+                if total > 0 { fileProgress[f.id] = Double(f.local.downloadedSize) / Double(total) }
+            }
 
         case .updateChatTitle(let u):
             chats[u.chatId]?.title = u.title
@@ -231,6 +269,45 @@ final class TelegramService: ObservableObject {
 
         case .updateUser(let u):
             users[u.user.id] = u.user
+            userStatus[u.user.id] = u.user.status
+
+        case .updateUserStatus(let u):
+            userStatus[u.userId] = u.status
+
+        // A5：訊息被編輯、刪除
+        case .updateMessageContent(let u):
+            refreshMessage(chatId: u.chatId, messageId: u.messageId)
+        case .updateMessageEdited(let u):
+            refreshMessage(chatId: u.chatId, messageId: u.messageId)
+        case .updateDeleteMessages(let u):
+            if u.isPermanent {
+                let gone = Set(u.messageIds)
+                messages[u.chatId]?.removeAll { gone.contains($0.id) }
+            }
+
+        // A9：草稿
+        case .updateChatDraftMessage(let u):
+            chats[u.chatId]?.draftText = Self.draftText(u.draftMessage)
+            applyPositions(u.positions, chatId: u.chatId)
+
+        // A10：正在輸入
+        case .updateChatAction(let u):
+            handleChatAction(u)
+        case .updateSupergroup(let u):
+            supergroupMembers[u.supergroup.id] = u.supergroup.memberCount
+        case .updateBasicGroup(let u):
+            basicGroupMembers[u.basicGroup.id] = u.basicGroup.memberCount
+
+        // B2：靜音、@提及
+        case .updateChatNotificationSettings(let u):
+            chats[u.chatId]?.muteFor = u.notificationSettings.muteFor
+            chats[u.chatId]?.useDefaultMute = u.notificationSettings.useDefaultMuteFor
+        case .updateScopeNotificationSettings(let u):
+            scopeMuteFor[Self.scopeKey(u.scope)] = u.notificationSettings.muteFor
+        case .updateChatUnreadMentionCount(let u):
+            chats[u.chatId]?.unreadMentionCount = u.unreadMentionCount
+        case .updateMessageMentionRead(let u):
+            chats[u.chatId]?.unreadMentionCount = u.unreadMentionCount
 
         default:
             break

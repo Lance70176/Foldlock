@@ -92,7 +92,11 @@ struct MainView: View {
                     chat: chat,
                     isSaved: telegram.isSavedMessages(chat.id),
                     pinned: chat.positions[search.isEmpty ? list : .main]?.isPinned ?? false,
-                    status: chat.lastMessage.flatMap { telegram.outgoingStatus(of: $0) }
+                    status: chat.lastMessage.flatMap { telegram.outgoingStatus(of: $0) },
+                    muted: telegram.isMuted(chat),
+                    typing: telegram.typingText(chatId: chat.id),
+                    online: telegram.isOnline(chatId: chat.id),
+                    showDraft: !chat.draftText.isEmpty && selection != chat.id
                 )
                 .tag(chat.id)
             }
@@ -248,20 +252,40 @@ private struct ChatRow: View {
     let pinned: Bool
     /// 最後一則是自己發的才有：時間前顯示 ✓ / ✓✓
     let status: OutgoingStatus?
+    /// B2：靜音（未讀數變灰、名稱旁顯示靜音圖示）
+    let muted: Bool
+    /// A10：有人正在輸入時取代預覽文字
+    let typing: String?
+    /// A10：私聊對象上線中（頭像右下角綠點）
+    let online: Bool
+    /// A9：有草稿且不是目前開著的聊天
+    let showDraft: Bool
 
     var body: some View {
         HStack(spacing: 10) {
-            if isSaved {
-                SavedMessagesAvatar(size: 44)
-            } else {
-                Avatar(
-                    title: chat.title, id: chat.id,
-                    photo: chat.photo?.small, minithumbnail: chat.photo?.minithumbnail, size: 44
-                )
+            Group {
+                if isSaved {
+                    SavedMessagesAvatar(size: 44)
+                } else {
+                    Avatar(
+                        title: chat.title, id: chat.id,
+                        photo: chat.photo?.small, minithumbnail: chat.photo?.minithumbnail, size: 44
+                    )
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if online {
+                    Circle().fill(Color.green)
+                        .frame(width: 12, height: 12)
+                        .overlay(Circle().strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 2))
+                }
             }
             VStack(alignment: .leading, spacing: 2) {
-                HStack {
+                HStack(spacing: 4) {
                     Text(isSaved ? L("儲存的訊息") : chat.title).font(.headline).lineLimit(1)
+                    if muted {
+                        Image(systemName: "speaker.slash.fill").font(.caption2).foregroundStyle(.tertiary)
+                    }
                     if pinned {
                         Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.secondary)
                     }
@@ -274,20 +298,40 @@ private struct ChatRow: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                HStack {
-                    Text(chat.lastMessage?.content.previewText ?? "")
-                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                HStack(spacing: 4) {
+                    preview
                     Spacer()
+                    if chat.unreadMentionCount > 0 {
+                        // 有人 @我：藍色 @ 標記（就算聊天靜音也顯示）
+                        Text("@")
+                            .font(.caption.bold()).foregroundStyle(.white)
+                            .frame(width: 20, height: 20)
+                            .background(Circle().fill(Color.accentColor))
+                    }
                     if chat.unreadCount > 0 {
-                        Text("\(chat.unreadCount)")
+                        Text(chat.unreadCount > 999 ? "999+" : "\(chat.unreadCount)")
                             .font(.caption2.bold()).foregroundStyle(.white)
                             .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(Capsule().fill(.tint))
+                            .background(Capsule().fill(muted ? AnyShapeStyle(Color.gray) : AnyShapeStyle(.tint)))
                     }
                 }
             }
         }
         .padding(.vertical, 4)
+    }
+
+    /// 預覽：正在輸入 > 草稿 > 最後一則訊息
+    @ViewBuilder
+    private var preview: some View {
+        if let typing {
+            Text(typing).font(.subheadline).foregroundStyle(.tint).lineLimit(1)
+        } else if showDraft {
+            (Text(L("草稿：")).foregroundStyle(.red) + Text(chat.draftText).foregroundStyle(.secondary))
+                .font(.subheadline).lineLimit(1)
+        } else {
+            Text(chat.lastMessage?.content.previewText ?? "")
+                .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+        }
     }
 
     static func timeFormat(for date: Foundation.Date) -> Foundation.Date.FormatStyle {
