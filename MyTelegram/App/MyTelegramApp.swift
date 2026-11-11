@@ -28,6 +28,8 @@ struct MyTelegramApp: App {
             .environment(\.locale, language.resolved.locale)
             .id(language.resolved)
             .frame(minWidth: 820, minHeight: 520)
+            // 上鎖時停止播放語音
+            .onChange(of: lock.isLocked) { _, locked in if locked { VoicePlayer.shared.stop() } }
             .onAppear {
                 appDelegate.telegram = telegram
                 // 輸入自動登出密碼 → 登出 Telegram（並刪除本機資料）

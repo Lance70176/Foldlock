@@ -299,6 +299,9 @@ final class TelegramService: ObservableObject {
         // A5：訊息被編輯、刪除
         case .updateMessageContent(let u):
             refreshMessage(chatId: u.chatId, messageId: u.messageId)
+        case .updateMessageContentOpened(let u):
+            // 語音已聽：藍點消失
+            refreshMessage(chatId: u.chatId, messageId: u.messageId)
         case .updateMessageEdited(let u):
             refreshMessage(chatId: u.chatId, messageId: u.messageId)
         case .updateDeleteMessages(let u):

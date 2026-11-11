@@ -992,6 +992,11 @@ private struct Bubble: View {
                             .nonEmpty ?? a.audio.fileName,
                         icon: "music.note", mimeType: a.audio.mimeType, outgoing: outgoing)
             }
+        case .messageVoiceNote(let v):
+            // A12：語音訊息在 App 內播放
+            fileBubble(caption: v.caption) {
+                VoiceNoteView(message: message, note: v.voiceNote, isListened: v.isListened, outgoing: outgoing)
+            }
         case .messageSticker(let s):
             // 貼圖：官方 App 也不加泡泡底色
             VStack(alignment: outgoing ? .trailing : .leading, spacing: 4) {
