@@ -89,7 +89,7 @@ final class TelegramService: ObservableObject {
     @Published private(set) var authStep: AuthStep = .starting
     @Published var chats: [Int64: ChatItem] = [:]
     @Published var messages: [Int64: [Message]] = [:]
-    @Published private(set) var users: [Int64: User] = [:]
+    @Published var users: [Int64: User] = [:]
     @Published private(set) var me: User?
     @Published var lastError: String?
 
@@ -270,6 +270,11 @@ final class TelegramService: ObservableObject {
         case .updateUser(let u):
             users[u.user.id] = u.user
             userStatus[u.user.id] = u.user.status
+
+        case .updateMessageInteractionInfo(let u):
+            refreshMessage(chatId: u.chatId, messageId: u.messageId)
+        case .updateMessageIsPinned(let u):
+            refreshMessage(chatId: u.chatId, messageId: u.messageId)
 
         case .updateUserStatus(let u):
             userStatus[u.userId] = u.status

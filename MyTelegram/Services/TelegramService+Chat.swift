@@ -156,6 +156,12 @@ extension TelegramService {
         }
     }
 
+    /// 個人資料頁也要用
+    func statusText(userId: Int64) -> String {
+        if case .userTypeBot? = users[userId]?.type { return L("機器人") }
+        return statusText(userStatus[userId])
+    }
+
     private func statusText(_ s: UserStatus?) -> String {
         switch s {
         case .userStatusOnline?: return L("上線中")

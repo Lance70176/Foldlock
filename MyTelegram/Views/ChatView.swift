@@ -36,6 +36,28 @@ struct ChatView: View {
     @State private var draftBeforeEdit = ""
     @State private var deleting: Message?
     @State private var deleteProps: MessageProperties?
+    /// 轉傳中的訊息（開選擇聊天視窗）
+    @State private var forwarding: Message?
+    /// 個人資料頁顯示的使用者
+    @State private var profileUser: ProfileTarget?
+
+    struct ProfileTarget: Identifiable { let id: Int64 }
+
+    /// 私聊對象的 user id（標題列「資訊」按鈕用）
+    private var peerUserId: Int64? {
+        if case .chatTypePrivate(let p)? = chat.type, !telegram.isSavedMessages(chat.id) { return p.userId }
+        return nil
+    }
+
+    /// 點頭像：使用者 → 個人資料；頻道／群組身分發言 → 打開那個聊天
+    private func avatarTapped(_ m: Message) {
+        switch m.senderId {
+        case .messageSenderUser(let s):
+            profileUser = ProfileTarget(id: s.userId)
+        case .messageSenderChat(let s):
+            NotificationCenter.default.post(name: .openChat, object: nil, userInfo: ["chatId": s.chatId])
+        }
+    }
 
     // A9／A10：草稿儲存與「正在輸入」節流
     @State private var draftSaveTask: Task<Void, Never>?
@@ -126,6 +148,22 @@ struct ChatView: View {
         })
         .navigationTitle(telegram.isSavedMessages(chat.id) ? L("儲存的訊息") : chat.title)
         .navigationSubtitle(telegram.subtitle(chatId: chat.id))
+        .toolbar {
+            if let uid = peerUserId {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { profileUser = ProfileTarget(id: uid) } label: {
+                        Image(systemName: "info.circle")
+                    }
+                    .help(L("查看資訊"))
+                }
+            }
+        }
+        .sheet(item: $forwarding) { m in
+            ForwardPicker(message: m)
+        }
+        .sheet(item: $profileUser) { target in
+            UserProfileView(userId: target.id)
+        }
         .confirmationDialog(
             L("刪除訊息？"),
             isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil; deleteProps = nil } }),
@@ -190,7 +228,9 @@ struct ChatView: View {
                                 },
                                 onOpenPhoto: { viewingPhoto = m.id },
                                 onEdit: m.isOutgoing && Self.isText(m) ? { beginEdit(m) } : nil,
-                                onDelete: { beginDelete(m) }
+                                onDelete: { beginDelete(m) },
+                                onForward: { forwarding = m },
+                                onAvatarTap: { avatarTapped(m) }
                             )
                         }
                         .id(m.id)
@@ -616,8 +656,13 @@ private struct Bubble: View {
     /// 自己的文字訊息才有
     let onEdit: (() -> Void)?
     let onDelete: () -> Void
+    let onForward: () -> Void
+    /// 點頭像（開個人資料）
+    let onAvatarTap: () -> Void
 
     @AppStorage(ChatFontSize.key) private var fontSize = ChatFontSize.default
+    /// 右鍵選單（表情列＋功能）是否開著
+    @State private var showMenu = false
 
     private var outgoing: Bool { message.isOutgoing }
     private static let avatarSize: CGFloat = 30
@@ -628,36 +673,26 @@ private struct Bubble: View {
                 Spacer(minLength: 80)
             } else if let avatar {
                 Avatar(title: avatar.title, id: avatar.id, photo: avatar.photo, size: Self.avatarSize)
+                    .contentShape(Circle())
+                    .onTapGesture(perform: onAvatarTap)
+                    .help(L("查看資訊"))
             } else {
                 // 沒頭像的訊息也保留位置，讓同一人的泡泡左緣對齊
                 Color.clear.frame(width: Self.avatarSize, height: 1)
             }
-            bubble
-                .contentShape(Rectangle())
-                // 右鍵選單（取代原本的系統文字選單）
-                .contextMenu {
-                    Button {
-                        onReply()
-                    } label: {
-                        Label(L("回覆"), systemImage: "arrowshape.turn.up.left")
+            VStack(alignment: outgoing ? .trailing : .leading, spacing: 4) {
+                bubble
+                    // 右鍵：跳出仿官方的選單（上方表情列＋功能清單）
+                    .overlay(RightClickCatcher { showMenu = true })
+                    .popover(isPresented: $showMenu, arrowEdge: outgoing ? .leading : .trailing) {
+                        MessageMenu(
+                            message: message, copyText: copyText,
+                            onReply: onReply, onEdit: onEdit, onForward: onForward, onDelete: onDelete,
+                            dismiss: { showMenu = false }
+                        )
                     }
-                    Button {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(copyText, forType: .string)
-                    } label: {
-                        Label(L("複製文字"), systemImage: "doc.on.doc")
-                    }
-                    .disabled(copyText.isEmpty)
-                    if let onEdit {
-                        Button(action: onEdit) {
-                            Label(L("編輯"), systemImage: "pencil")
-                        }
-                    }
-                    Divider()
-                    Button(role: .destructive, action: onDelete) {
-                        Label(L("刪除"), systemImage: "trash")
-                    }
-                }
+                ReactionChips(message: message)
+            }
             if !outgoing { Spacer(minLength: 80) }
         }
     }

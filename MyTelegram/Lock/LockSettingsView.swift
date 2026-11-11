@@ -96,8 +96,8 @@ struct LockSettingsView: View {
             .disabled(!lock.hasPasscode)
         }
         .formStyle(.grouped)
-        .frame(width: 500)
-        .fixedSize(horizontal: false, vertical: true)
+        // 固定高度：內容較長時可以捲動（原本依內容撐高，超過螢幕的部分會被裁掉）
+        .frame(width: 500, height: 600)
         .sheet(isPresented: $showSetup) {
             PasscodeSetupView().environmentObject(lock)
         }

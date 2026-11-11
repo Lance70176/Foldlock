@@ -1,0 +1,376 @@
+import AppKit
+import SwiftUI
+import TDLibKit
+
+// MARK: - 右鍵攔截
+
+/// 疊在泡泡上的透明層：只攔右鍵（呼叫 onRightClick），左鍵照常穿透給底下的連結、圖片
+struct RightClickCatcher: NSViewRepresentable {
+    let onRightClick: () -> Void
+
+    final class CatcherView: NSView {
+        var onRightClick: (() -> Void)?
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            // 只有右鍵（或 Control＋左鍵）時才接手，其他事件讓給下面的 SwiftUI 內容
+            guard let e = NSApp.currentEvent else { return nil }
+            let isRight = e.type == .rightMouseDown
+                || (e.type == .leftMouseDown && e.modifierFlags.contains(.control))
+            return isRight ? super.hitTest(point) : nil
+        }
+
+        override func rightMouseDown(with event: NSEvent) { onRightClick?() }
+
+        override func mouseDown(with event: NSEvent) {
+            if event.modifierFlags.contains(.control) { onRightClick?() } else { super.mouseDown(with: event) }
+        }
+    }
+
+    func makeNSView(context: Context) -> CatcherView {
+        let v = CatcherView()
+        v.onRightClick = onRightClick
+        return v
+    }
+
+    func updateNSView(_ v: CatcherView, context: Context) { v.onRightClick = onRightClick }
+}
+
+// MARK: - 右鍵選單（上方表情列＋功能清單，仿官方 App）
+
+struct MessageMenu: View {
+    @EnvironmentObject private var telegram: TelegramService
+    let message: Message
+    let copyText: String
+    let onReply: () -> Void
+    let onEdit: (() -> Void)?
+    let onForward: () -> Void
+    let onDelete: () -> Void
+    let dismiss: () -> Void
+
+    @State private var reactions: [String] = []
+    @State private var props: MessageProperties?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // 表情列
+            HStack(spacing: 2) {
+                if reactions.isEmpty {
+                    ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 36)
+                }
+                ForEach(reactions, id: \.self) { emoji in
+                    Button {
+                        Task { await telegram.toggleReaction(message, emoji: emoji) }
+                        dismiss()
+                    } label: {
+                        Text(emoji).font(.system(size: 24))
+                            .frame(width: 36, height: 36)
+                            .background(Circle().fill(isChosen(emoji) ? Color.accentColor.opacity(0.25) : .clear))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 8).padding(.vertical, 6)
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 0) {
+                item(L("回覆"), "arrowshape.turn.up.left") { onReply() }
+                if let onEdit { item(L("編輯"), "pencil") { onEdit() } }
+                item(L("拷貝文字"), "doc.on.doc", enabled: !copyText.isEmpty) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(copyText, forType: .string)
+                }
+                if props?.canGetLink == true {
+                    item(L("拷貝訊息連結"), "link") { Task { await telegram.copyLink(message) } }
+                }
+                if props?.canBePinned == true {
+                    if message.isPinned {
+                        item(L("取消置頂"), "pin.slash") { Task { await telegram.setPinned(message, pinned: false) } }
+                    } else {
+                        item(L("置頂"), "pin") { Task { await telegram.setPinned(message, pinned: true) } }
+                    }
+                }
+                if props?.canBeForwarded ?? true {
+                    item(L("轉傳"), "arrowshape.turn.up.right") { onForward() }
+                }
+                Divider().padding(.vertical, 4)
+                item(L("刪除"), "trash", destructive: true) { onDelete() }
+            }
+            .padding(6)
+        }
+        .frame(width: 320)
+        .task {
+            async let r = telegram.quickReactions(for: message)
+            async let p = telegram.properties(of: message)
+            reactions = await r
+            props = await p
+        }
+    }
+
+    private func isChosen(_ emoji: String) -> Bool {
+        message.interactionInfo?.reactions?.reactions.contains {
+            if case .reactionTypeEmoji(let e) = $0.type { return e.emoji == emoji && $0.isChosen }
+            return false
+        } ?? false
+    }
+
+    private func item(_ title: String, _ icon: String, enabled: Bool = true, destructive: Bool = false,
+                      action: @escaping () -> Void) -> some View {
+        Button {
+            dismiss()
+            action()
+        } label: {
+            Label(title, systemImage: icon)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(MenuRowStyle(destructive: destructive))
+        .disabled(!enabled)
+    }
+}
+
+/// 選單列：滑過時反白
+private struct MenuRowStyle: SwiftUI.ButtonStyle {
+    let destructive: Bool
+    @State private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(destructive ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+            .background(RoundedRectangle(cornerRadius: 6).fill(hovering ? Color.primary.opacity(0.08) : .clear))
+            .onHover { hovering = $0 }
+    }
+}
+
+// MARK: - 訊息下方的表情回應
+
+struct ReactionChips: View {
+    @EnvironmentObject private var telegram: TelegramService
+    let message: Message
+
+    private var items: [(emoji: String, count: Int, chosen: Bool)] {
+        (message.interactionInfo?.reactions?.reactions ?? []).compactMap { r in
+            if case .reactionTypeEmoji(let e) = r.type { return (e.emoji, r.totalCount, r.isChosen) }
+            return nil
+        }
+    }
+
+    var body: some View {
+        if !items.isEmpty {
+            HStack(spacing: 4) {
+                ForEach(items, id: \.emoji) { r in
+                    Button {
+                        Task { await telegram.toggleReaction(message, emoji: r.emoji) }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(r.emoji)
+                            Text("\(r.count)").font(.caption.bold().monospacedDigit())
+                        }
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(Capsule().fill(r.chosen ? Color.accentColor : Color.secondary.opacity(0.15)))
+                        .foregroundStyle(r.chosen ? .white : .primary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 轉傳：選擇目標聊天
+
+struct ForwardPicker: View {
+    @EnvironmentObject private var telegram: TelegramService
+    @Environment(\.dismiss) private var dismiss
+    let message: Message
+    @State private var search = ""
+
+    private var chats: [ChatItem] {
+        let all = telegram.sortedChats(in: .main)
+        guard !search.isEmpty else { return all }
+        return all.filter { $0.title.localizedCaseInsensitiveContains(search) }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(L("轉傳到…")).font(.headline)
+                Spacer()
+                Button(L("取消")) { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+            .padding(14)
+            TextField(L("搜尋聊天"), text: $search)
+                .textFieldStyle(.roundedBorder)
+                .padding(.horizontal, 14).padding(.bottom, 8)
+            List(chats) { chat in
+                Button {
+                    Task { await telegram.forward(message, to: chat.id) }
+                    dismiss()
+                } label: {
+                    HStack(spacing: 10) {
+                        if telegram.isSavedMessages(chat.id) {
+                            SavedMessagesAvatar(size: 32)
+                        } else {
+                            Avatar(title: chat.title, id: chat.id, photo: chat.photo?.small,
+                                   minithumbnail: chat.photo?.minithumbnail, size: 32)
+                        }
+                        Text(telegram.isSavedMessages(chat.id) ? L("儲存的訊息") : chat.title).lineLimit(1)
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .frame(width: 380, height: 520)
+    }
+}
+
+// MARK: - 個人資料頁（點頭像）
+
+struct UserProfileView: View {
+    @EnvironmentObject private var telegram: TelegramService
+    @Environment(\.dismiss) private var dismiss
+    let userId: Int64
+
+    @State private var info: UserFullInfo?
+    @State private var groups: [Int64] = []
+    @State private var copied: String?
+
+    private var user: User? { telegram.users[userId] }
+
+    private var name: String {
+        guard let u = user else { return "…" }
+        return [u.firstName, u.lastName].filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    private var username: String? { user?.usernames?.activeUsernames.first }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 14) {
+                HStack {
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark").font(.system(size: 13, weight: .bold))
+                            .frame(width: 28, height: 28)
+                            .background(Circle().fill(.quaternary))
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(.cancelAction)
+                    Spacer()
+                }
+
+                Avatar(title: name, id: userId, photo: user?.profilePhoto?.big,
+                       minithumbnail: user?.profilePhoto?.minithumbnail, size: 110)
+                VStack(spacing: 3) {
+                    Text(name).font(.title2.bold()).multilineTextAlignment(.center)
+                    Text(telegram.statusText(userId: userId)).font(.callout).foregroundStyle(.secondary)
+                }
+
+                HStack(spacing: 10) {
+                    actionButton(L("訊息"), "bubble.left.fill") {
+                        dismiss()
+                        Task { await telegram.openUser(userId) }
+                    }
+                    if let username {
+                        actionButton(L("分享"), "square.and.arrow.up") { copy("https://t.me/\(username)") }
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 0) {
+                    if let username {
+                        infoRow(L("用戶名稱"), "@\(username)", copyValue: "@\(username)")
+                    }
+                    if let phone = user?.phoneNumber, !phone.isEmpty {
+                        Divider().padding(.leading, 14)
+                        infoRow(L("手機號碼"), "+\(phone)", copyValue: "+\(phone)")
+                    }
+                    if let bio = info?.bio, !bio.text.isEmpty {
+                        Divider().padding(.leading, 14)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L("個人簡介")).font(.caption).foregroundStyle(.tint)
+                            Text(RichText.attributed(bio, outgoing: false)).textSelection(.enabled)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                    }
+                }
+                .background(RoundedRectangle(cornerRadius: 14).fill(.background.secondary))
+
+                if !groups.isEmpty {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(L("共同群組（%d）", groups.count)).font(.caption.bold()).foregroundStyle(.tint)
+                            .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 6)
+                        ForEach(groups, id: \.self) { id in
+                            if let chat = telegram.chats[id] {
+                                Button {
+                                    dismiss()
+                                    NotificationCenter.default.post(name: .openChat, object: nil, userInfo: ["chatId": id])
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Avatar(title: chat.title, id: chat.id, photo: chat.photo?.small,
+                                               minithumbnail: chat.photo?.minithumbnail, size: 30)
+                                        Text(chat.title).lineLimit(1)
+                                        Spacer()
+                                    }
+                                    .padding(.horizontal, 14).padding(.vertical, 6)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .padding(.bottom, 6)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(.background.secondary))
+                }
+
+                if let copied {
+                    Text(L("已拷貝 %@", copied)).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .padding(20)
+        }
+        .frame(width: 400, height: 560)
+        .task {
+            await telegram.loadUser(userId)
+            info = await telegram.fullInfo(userId: userId)
+            groups = await telegram.groupsInCommon(userId: userId)
+        }
+    }
+
+    private func copy(_ s: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(s, forType: .string)
+        copied = s
+    }
+
+    private func actionButton(_ title: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: icon).font(.system(size: 18))
+                Text(title).font(.caption)
+            }
+            .foregroundStyle(.tint)
+            .frame(width: 90, height: 56)
+            .background(RoundedRectangle(cornerRadius: 12).fill(.background.secondary))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func infoRow(_ label: String, _ value: String, copyValue: String) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label).font(.caption).foregroundStyle(.tint)
+                Text(value).textSelection(.enabled)
+            }
+            Spacer()
+            Button { copy(copyValue) } label: {
+                Image(systemName: "doc.on.doc").foregroundStyle(.tint)
+            }
+            .buttonStyle(.plain)
+            .help(L("拷貝"))
+        }
+        .padding(14)
+    }
+}
