@@ -63,6 +63,9 @@ struct ChatView: View {
     @State private var draftSaveTask: Task<Void, Never>?
     @State private var lastTypingSent = Foundation.Date.distantPast
 
+    /// 表情面板（表情符號／貼圖／GIF）
+    @State private var showEmojiPanel = false
+
     // A15：置頂訊息
     @State private var pinned: Message?
     @State private var pinnedHidden = false
@@ -618,6 +621,32 @@ struct ChatView: View {
                 .lineLimit(1...6)
                 .focused($composerFocused)
                 .onSubmit(send)
+            // 表情面板（送出箭頭左邊）：表情符號插入輸入框；貼圖、GIF 直接送出
+            Button { showEmojiPanel.toggle() } label: {
+                Image(systemName: "face.smiling").font(.system(size: 17))
+            }
+            .buttonStyle(.borderless)
+            .help(L("表情符號、貼圖、GIF"))
+            .popover(isPresented: $showEmojiPanel, arrowEdge: .top) {
+                EmojiPanel(
+                    onEmoji: { draft += $0 },
+                    onSticker: { s in
+                        showEmojiPanel = false
+                        lock.noteActivity()
+                        let replyId = replyingTo?.id
+                        replyingTo = nil
+                        Task { await telegram.sendSticker(s, to: chat.id, replyTo: replyId) }
+                    },
+                    onGif: { a in
+                        showEmojiPanel = false
+                        lock.noteActivity()
+                        let replyId = replyingTo?.id
+                        replyingTo = nil
+                        Task { await telegram.sendGif(a, to: chat.id, replyTo: replyId) }
+                    }
+                )
+                .environmentObject(telegram)
+            }
             Button(action: send) {
                 Image(systemName: "paperplane.fill")
             }
