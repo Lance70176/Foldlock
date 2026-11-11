@@ -48,7 +48,7 @@ struct MainView: View {
                 }
                 chatList
             }
-            .navigationSplitViewColumnWidth(min: 340 * ui, ideal: 390 * ui)
+            .navigationSplitViewColumnWidth(min: 340, ideal: 390 * ui)
             .toolbar {
                 ToolbarItem {
                     Menu {
