@@ -620,6 +620,12 @@ struct ChatView: View {
                 .font(.system(size: fontSize))
                 .lineLimit(1...6)
                 .focused($composerFocused)
+                // Shift＋Enter／Option＋Enter：在游標處換行；單按 Enter 才送出
+                .onKeyPress(keys: [.return], phases: .down) { press in
+                    guard press.modifiers.contains(.shift) || press.modifiers.contains(.option) else { return .ignored }
+                    NSApp.sendAction(#selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)), to: nil, from: nil)
+                    return .handled
+                }
                 .onSubmit(send)
             // 表情面板（送出箭頭左邊）：表情符號插入輸入框；貼圖、GIF 直接送出
             Button { showEmojiPanel.toggle() } label: {
