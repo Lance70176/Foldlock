@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// 偏好設定（⌘,）：一般（語言）＋ App 鎖
@@ -22,12 +23,51 @@ enum ChatFontSize {
     static func clamp(_ v: Double) -> Double { min(max(v, range.lowerBound), range.upperBound) }
 }
 
+/// C1 外觀：跟隨系統／淺色／深色（整個 App 一起切換，含設定與聊天視窗）
+enum AppearanceMode: String, CaseIterable, Identifiable {
+    case system, light, dark
+    static let key = "app.appearance"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .system: return L("跟隨系統")
+        case .light: return L("淺色")
+        case .dark: return L("深色")
+        }
+    }
+
+    static var current: AppearanceMode {
+        AppearanceMode(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .system
+    }
+
+    func apply() {
+        switch self {
+        case .system: NSApp.appearance = nil
+        case .light: NSApp.appearance = NSAppearance(named: .aqua)
+        case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+        }
+    }
+}
+
 private struct GeneralSettingsView: View {
     @EnvironmentObject private var language: LanguageManager
     @AppStorage(ChatFontSize.key) private var fontSize = ChatFontSize.default
+    @AppStorage(AppearanceMode.key) private var appearance = AppearanceMode.system
 
     var body: some View {
         Form {
+            Section {
+                Picker(L("外觀"), selection: $appearance) {
+                    ForEach(AppearanceMode.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: appearance) { _, new in new.apply() }
+            } header: {
+                Text(L("外觀"))
+            }
+
             Section {
                 Picker(L("介面語言"), selection: $language.choice) {
                     ForEach(AppLanguage.allCases) { Text($0.menuName).tag($0) }

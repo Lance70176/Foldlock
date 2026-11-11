@@ -7,6 +7,16 @@ struct MainView: View {
     @State private var search = ""
     /// 目前看的列表：全部、某個資料夾、或封存
     @State private var list: ChatListKey = .main
+    @Environment(\.openWindow) private var openWindow
+
+    // A14：全域訊息搜尋結果
+    @State private var messageResults: [Message] = []
+    @State private var searchTask: Task<Void, Never>?
+
+    // B1：預覽、清除紀錄、刪除／退出的確認
+    @State private var previewing: ChatItem?
+    @State private var confirmClear: ChatItem?
+    @State private var confirmLeave: ChatItem?
 
     private var visibleChats: [ChatItem] {
         // 搜尋時一律從「全部」找，比較符合直覺
@@ -56,6 +66,7 @@ struct MainView: View {
         // 點系統通知、點 @提及 → 切到那個聊天
         .onReceive(NotificationCenter.default.publisher(for: .openChat)) { note in
             guard let id = note.userInfo?["chatId"] as? Int64 else { return }
+            if let mid = note.userInfo?["messageId"] as? Int64 { telegram.pendingJump[id] = mid }
             search = ""
             if let chat = telegram.chats[id], chat.positions[list] == nil {
                 list = chat.positions[.archive] != nil ? .archive : .main
@@ -65,6 +76,150 @@ struct MainView: View {
         .onChange(of: list) { _, new in
             Task { await telegram.loadAllChats(in: new) }
         }
+        .onChange(of: search) { _, q in runGlobalSearch(q) }
+        .sheet(item: $previewing) { chat in
+            ChatPreview(chat: chat) { selection = chat.id }
+        }
+        .confirmationDialog(
+            L("清除「%@」的聊天紀錄？", confirmClear?.title ?? ""),
+            isPresented: Binding(get: { confirmClear != nil }, set: { if !$0 { confirmClear = nil } }),
+            titleVisibility: .visible
+        ) {
+            if let c = confirmClear {
+                if !telegram.isGroupOrChannel(c), c.canBeDeletedForAllUsers {
+                    Button(L("也為對方清除"), role: .destructive) { Task { await telegram.clearHistory(c.id, revoke: true) } }
+                }
+                Button(L("清除"), role: .destructive) { Task { await telegram.clearHistory(c.id, revoke: false) } }
+            }
+            Button(L("取消"), role: .cancel) {}
+        }
+        .confirmationDialog(
+            confirmLeave.map { leaveTitle($0) } ?? "",
+            isPresented: Binding(get: { confirmLeave != nil }, set: { if !$0 { confirmLeave = nil } }),
+            titleVisibility: .visible
+        ) {
+            if let c = confirmLeave {
+                if !telegram.isGroupOrChannel(c), c.canBeDeletedForAllUsers {
+                    Button(L("也為對方刪除"), role: .destructive) { leave(c, revoke: true) }
+                }
+                Button(leaveButton(c), role: .destructive) { leave(c, revoke: false) }
+            }
+            Button(L("取消"), role: .cancel) {}
+        }
+    }
+
+    // MARK: - B1 聊天右鍵選單
+
+    @ViewBuilder
+    private func chatMenu(_ chat: ChatItem) -> some View {
+        let currentList = search.isEmpty ? list : .main
+        let pinned = chat.positions[currentList]?.isPinned ?? false
+        let muted = telegram.isMuted(chat)
+        let unread = chat.unreadCount > 0 || chat.isMarkedAsUnread
+        let archived = chat.positions[.archive] != nil
+
+        Button { openWindow(value: chat.id) } label: {
+            Label(L("在新視窗中開啟"), systemImage: "macwindow.badge.plus")
+        }
+        Button { Task { await telegram.setChatPinned(chat.id, in: currentList, pinned: !pinned) } } label: {
+            Label(pinned ? L("取消置頂") : L("置頂"), systemImage: pinned ? "pin.slash" : "pin")
+        }
+        if muted {
+            Button { Task { await telegram.setMute(chat.id, seconds: 0) } } label: {
+                Label(L("開啟通知"), systemImage: "bell")
+            }
+        } else {
+            Menu {
+                Button(L("1 小時")) { Task { await telegram.setMute(chat.id, seconds: 3600) } }
+                Button(L("8 小時")) { Task { await telegram.setMute(chat.id, seconds: 8 * 3600) } }
+                Button(L("2 天")) { Task { await telegram.setMute(chat.id, seconds: 2 * 86400) } }
+                Button(L("永久")) { Task { await telegram.setMute(chat.id, seconds: Int(Int32.max)) } }
+            } label: {
+                Label(L("關閉通知"), systemImage: "bell.slash")
+            }
+        }
+        Button {
+            Task { unread ? await telegram.markChatRead(chat.id) : await telegram.markChatUnread(chat.id) }
+        } label: {
+            Label(unread ? L("標示為已讀") : L("標示為未讀"),
+                  systemImage: unread ? "checkmark.message" : "message.badge")
+        }
+        Button { previewing = chat } label: {
+            Label(L("預覽"), systemImage: "eye")
+        }
+        if !telegram.isSavedMessages(chat.id) {
+            Button { Task { await telegram.setArchived(chat.id, archived: !archived) } } label: {
+                Label(archived ? L("取消封存") : L("封存"), systemImage: archived ? "tray.and.arrow.up" : "archivebox")
+            }
+        }
+        if !telegram.folders.isEmpty {
+            Menu {
+                ForEach(telegram.folders, id: \.id) { f in
+                    let inFolder = chat.positions[.folder(f.id)] != nil
+                    Button {
+                        Task { await telegram.setInFolder(chat.id, folderId: f.id, include: !inFolder) }
+                    } label: {
+                        if inFolder {
+                            Label(f.name.text.text, systemImage: "checkmark")
+                        } else {
+                            Text(f.name.text.text)
+                        }
+                    }
+                }
+            } label: {
+                Label(L("加入到資料夾…"), systemImage: "folder.badge.plus")
+            }
+        }
+        Divider()
+        Button { confirmClear = chat } label: {
+            Label(L("清除聊天紀錄"), systemImage: "xmark.circle")
+        }
+        if !telegram.isSavedMessages(chat.id) {
+            Button(role: .destructive) { confirmLeave = chat } label: {
+                Label(leaveButton(chat), systemImage: "trash")
+            }
+        }
+    }
+
+    private func leaveButton(_ c: ChatItem) -> String {
+        if telegram.isChannel(c) { return L("退出頻道") }
+        if telegram.isGroupOrChannel(c) { return L("退出群組") }
+        return L("刪除聊天")
+    }
+
+    private func leaveTitle(_ c: ChatItem) -> String {
+        telegram.isGroupOrChannel(c) ? L("確定要退出「%@」？", c.title) : L("確定要刪除與「%@」的聊天？", c.title)
+    }
+
+    private func leave(_ c: ChatItem, revoke: Bool) {
+        if selection == c.id { selection = nil }
+        Task { await telegram.leaveOrDelete(c.id, revoke: revoke) }
+    }
+
+    // MARK: - A14 全域搜尋
+
+    private func runGlobalSearch(_ q: String) {
+        searchTask?.cancel()
+        guard q.trimmingCharacters(in: .whitespaces).count >= 2 else {
+            messageResults = []
+            return
+        }
+        searchTask = Task {
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            let found = await telegram.searchAllMessages(q)
+            guard !Task.isCancelled else { return }
+            messageResults = found
+        }
+    }
+
+    private func openResult(_ m: Message) {
+        telegram.pendingJump[m.chatId] = m.id
+        if selection == m.chatId {
+            // 已經開著：ChatView 會從 pendingJump 接手
+            telegram.objectWillChange.send()
+        }
+        selection = m.chatId
     }
 
     private var chatList: some View {
@@ -99,6 +254,17 @@ struct MainView: View {
                     showDraft: !chat.draftText.isEmpty && selection != chat.id
                 )
                 .tag(chat.id)
+                .contextMenu { chatMenu(chat) }
+            }
+            if !search.isEmpty, !messageResults.isEmpty {
+                Section(L("訊息")) {
+                    ForEach(messageResults, id: \.id) { m in
+                        Button { openResult(m) } label: {
+                            SearchResultRow(message: m)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
             }
         }
         .searchable(text: $search, placement: .sidebar, prompt: L("搜尋聊天"))
@@ -338,5 +504,88 @@ private struct ChatRow: View {
         Calendar.current.isDateInToday(date)
             ? .dateTime.hour().minute()
             : .dateTime.month(.defaultDigits).day()
+    }
+}
+
+/// 全域搜尋的一筆訊息結果：聊天頭像＋名稱＋訊息摘要＋日期
+private struct SearchResultRow: View {
+    @EnvironmentObject private var telegram: TelegramService
+    let message: Message
+
+    var body: some View {
+        let chat = telegram.chats[message.chatId]
+        HStack(spacing: 10) {
+            Avatar(title: chat?.title ?? "?", id: message.chatId, photo: chat?.photo?.small,
+                   minithumbnail: chat?.photo?.minithumbnail, size: 36)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Text(telegram.isSavedMessages(message.chatId) ? L("儲存的訊息") : (chat?.title ?? ""))
+                        .font(.subheadline.bold()).lineLimit(1)
+                    Spacer()
+                    Text(message.dateValue, format: .dateTime.month(.defaultDigits).day())
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Text(message.content.previewText).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+        }
+        .padding(.vertical, 3)
+        .contentShape(Rectangle())
+    }
+}
+
+/// B1「預覽」：唯讀看最近的訊息，不開啟聊天、不標為已讀
+struct ChatPreview: View {
+    @EnvironmentObject private var telegram: TelegramService
+    @Environment(\.dismiss) private var dismiss
+    let chat: ChatItem
+    let onOpen: () -> Void
+    @State private var items: [Message] = []
+    @State private var loaded = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(telegram.isSavedMessages(chat.id) ? L("儲存的訊息") : chat.title).font(.headline).lineLimit(1)
+                Spacer()
+                Button(L("開啟聊天")) { dismiss(); onOpen() }
+                Button(L("關閉")) { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+            .padding(14)
+            Divider()
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(items, id: \.id) { m in
+                            HStack {
+                                if m.isOutgoing { Spacer(minLength: 60) }
+                                VStack(alignment: .leading, spacing: 2) {
+                                    if !m.isOutgoing, chat.id < 0 {
+                                        Text(telegram.senderAvatar(of: m).title).font(.caption.bold()).foregroundStyle(.tint)
+                                    }
+                                    Text(m.content.previewText).textSelection(.enabled)
+                                    Text(m.dateValue, format: .dateTime.month(.defaultDigits).day().hour().minute())
+                                        .font(.caption2).foregroundStyle(.secondary)
+                                }
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .background(RoundedRectangle(cornerRadius: 10)
+                                    .fill(m.isOutgoing ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12)))
+                                if !m.isOutgoing { Spacer(minLength: 60) }
+                            }
+                            .id(m.id)
+                        }
+                    }
+                    .padding(14)
+                }
+                .onChange(of: items.count) { _, _ in
+                    if let last = items.last?.id { proxy.scrollTo(last, anchor: .bottom) }
+                }
+            }
+            .overlay { if !loaded { ProgressView() } }
+        }
+        .frame(width: 440, height: 520)
+        .task {
+            items = await telegram.previewHistory(chat.id)
+            loaded = true
+        }
     }
 }

@@ -58,12 +58,48 @@ struct MyTelegramApp: App {
             }
         }
 
+        // B1「在新視窗中開啟」：單一聊天的獨立視窗（同樣受 App 鎖保護）
+        WindowGroup(L("聊天"), for: Int64.self) { $chatId in
+            ZStack {
+                if let id = chatId {
+                    ChatWindow(chatId: id)
+                        .opacity(lock.isLocked ? 0 : 1)
+                        .allowsHitTesting(!lock.isLocked)
+                        .accessibilityHidden(lock.isLocked)
+                }
+                if lock.isLocked { LockScreen() }
+            }
+            .environmentObject(telegram)
+            .environmentObject(lock)
+            .environmentObject(language)
+            .environment(\.locale, language.resolved.locale)
+            .id(language.resolved)
+            .frame(minWidth: 480, minHeight: 420)
+        }
+        .windowToolbarStyle(.unified)
+
         Settings {
             SettingsView()
                 .environmentObject(lock)
                 .environmentObject(language)
                 .environment(\.locale, language.resolved.locale)
                 .id(language.resolved)
+        }
+    }
+}
+
+/// 獨立聊天視窗的內容
+private struct ChatWindow: View {
+    @EnvironmentObject private var telegram: TelegramService
+    let chatId: Int64
+
+    var body: some View {
+        NavigationStack {
+            if let chat = telegram.chats[chatId] {
+                ChatView(chat: chat)
+            } else {
+                ProgressView()
+            }
         }
     }
 }
@@ -77,6 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = NotificationManager.shared
+        AppearanceMode.current.apply()
     }
 
     /// 結束前讓 TDLib 正常關閉資料庫，避免下次啟動資料庫損壞

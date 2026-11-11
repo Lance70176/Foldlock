@@ -63,6 +63,22 @@ struct ChatView: View {
     @State private var draftSaveTask: Task<Void, Never>?
     @State private var lastTypingSent = Foundation.Date.distantPast
 
+    // A15：置頂訊息
+    @State private var pinned: Message?
+    @State private var pinnedHidden = false
+
+    // A14：聊天內搜尋（⌘F）
+    @State private var searching = false
+    @State private var searchQuery = ""
+    @State private var searchResults: [Message] = []
+    @State private var searchIndex = 0
+    @State private var searchTask: Task<Void, Never>?
+    @FocusState private var searchFocused: Bool
+
+    /// 要捲到並短暫反白的訊息（置頂列、搜尋、全域搜尋結果共用）
+    @State private var scrollTarget: Int64?
+    @State private var highlighted: Int64?
+
     init(chat: ChatItem) {
         self.chat = chat
         _unreadAnchor = State(initialValue: chat.unreadCount > 0 ? chat.lastReadInboxMessageId : nil)
@@ -111,6 +127,8 @@ struct ChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if searching { searchBar }
+            if let p = pinned, !pinnedHidden, !searching { pinnedBar(p) }
             messageList
             Divider()
             if let e = editing { editBar(e) } else if let r = replyingTo { replyBar(r) }
@@ -187,6 +205,18 @@ struct ChatView: View {
             // A9：帶入雲端草稿
             if draft.isEmpty { draft = telegram.chats[chat.id]?.draftText ?? "" }
             telegram.loadMemberCount(chatId: chat.id)
+            consumePendingJump()
+        }
+        .task(id: telegram.pinnedVersion[chat.id] ?? 0) {
+            pinned = await telegram.pinnedMessage(chat.id)
+        }
+        .onChange(of: telegram.pendingJump[chat.id]) { _, _ in consumePendingJump() }
+        .background {
+            // ⌘F 開關聊天內搜尋（隱藏按鈕承接快捷鍵）
+            Button("") { toggleSearch() }
+                .keyboardShortcut("f", modifiers: .command)
+                .opacity(0)
+                .allowsHitTesting(false)
         }
         .onChange(of: draft) { _, new in draftChanged(new) }
         .onDisappear {
@@ -233,6 +263,10 @@ struct ChatView: View {
                                 onAvatarTap: { avatarTapped(m) }
                             )
                         }
+                        .background(
+                            RoundedRectangle(cornerRadius: 10)
+                                .fill(Color.accentColor.opacity(highlighted == m.id ? 0.18 : 0))
+                        )
                         .id(m.id)
                     }
                     // 底部哨兵：看得到 = 在最底部
@@ -247,6 +281,11 @@ struct ChatView: View {
                 if !atBottom { jumpToLatest(proxy) }
             }
             .onAppear { initialScrollIfNeeded(proxy) }
+            .onChange(of: scrollTarget) { _, target in
+                guard let target else { return }
+                withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(target, anchor: .center) }
+                scrollTarget = nil
+            }
             .onChange(of: items.last?.id) { _, _ in
                 if !didInitialScroll {
                     initialScrollIfNeeded(proxy)
@@ -413,6 +452,117 @@ struct ChatView: View {
             guard !Task.isCancelled else { return }
             await telegram.saveDraft(chatId: chat.id, text: text, replyTo: replyId)
         }
+    }
+
+    // MARK: - 跳到某則訊息（置頂、搜尋共用）
+
+    /// 確保訊息已載入（不在目前範圍就以它為中心載一段），捲過去並反白 1.5 秒
+    private func jump(to id: Int64) {
+        Task {
+            await telegram.ensureLoaded(chatId: chat.id, messageId: id)
+            scrollTarget = id
+            highlighted = id
+            try? await Task.sleep(for: .milliseconds(1500))
+            if highlighted == id { highlighted = nil }
+        }
+    }
+
+    private func consumePendingJump() {
+        guard let id = telegram.pendingJump[chat.id] else { return }
+        telegram.pendingJump[chat.id] = nil
+        didInitialScroll = true // 不要再被「初次定位到底部」蓋掉
+        jump(to: id)
+    }
+
+    // MARK: - A15 置頂訊息列
+
+    private func pinnedBar(_ m: Message) -> some View {
+        HStack(spacing: 10) {
+            RoundedRectangle(cornerRadius: 1.5).fill(.tint).frame(width: 3, height: 30)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(L("置頂訊息")).font(.caption.bold()).foregroundStyle(.tint)
+                Text(m.content.previewText).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer()
+            Button { pinnedHidden = true } label: {
+                Image(systemName: "xmark").font(.caption).foregroundStyle(.secondary)
+            }
+            .buttonStyle(.borderless)
+            .help(L("隱藏置頂訊息"))
+        }
+        .padding(.horizontal, 14).padding(.vertical, 6)
+        .background(.bar)
+        .overlay(alignment: .bottom) { Divider() }
+        .contentShape(Rectangle())
+        .onTapGesture { jump(to: m.id) }
+        .help(L("跳到置頂訊息"))
+    }
+
+    // MARK: - A14 聊天內搜尋
+
+    private var searchBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField(L("在此聊天中搜尋"), text: $searchQuery)
+                .textFieldStyle(.plain)
+                .focused($searchFocused)
+                .onSubmit { stepSearch(1) }
+                .onChange(of: searchQuery) { _, q in runSearch(q) }
+            if !searchQuery.isEmpty {
+                Text(searchResults.isEmpty ? L("沒有結果") : "\(searchIndex + 1) / \(searchResults.count)")
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            // 結果是新 → 舊：「上一則」＝更舊
+            Button { stepSearch(1) } label: { Image(systemName: "chevron.up") }
+                .buttonStyle(.borderless)
+                .disabled(searchIndex + 1 >= searchResults.count)
+                .help(L("較舊的結果"))
+            Button { stepSearch(-1) } label: { Image(systemName: "chevron.down") }
+                .buttonStyle(.borderless)
+                .disabled(searchIndex == 0)
+                .help(L("較新的結果"))
+            Button(L("完成")) { toggleSearch() }
+                .buttonStyle(.borderless)
+                .keyboardShortcut(searching && viewingPhoto == nil ? KeyboardShortcut(.escape, modifiers: []) : nil)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background(.bar)
+        .overlay(alignment: .bottom) { Divider() }
+    }
+
+    private func toggleSearch() {
+        searching.toggle()
+        if searching {
+            searchFocused = true
+        } else {
+            searchQuery = ""
+            searchResults = []
+            searchTask?.cancel()
+        }
+    }
+
+    private func runSearch(_ q: String) {
+        searchTask?.cancel()
+        searchIndex = 0
+        guard !q.trimmingCharacters(in: .whitespaces).isEmpty else {
+            searchResults = []
+            return
+        }
+        searchTask = Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            let found = await telegram.searchInChat(chat.id, query: q)
+            guard !Task.isCancelled else { return }
+            searchResults = found
+            if let first = found.first { jump(to: first.id) }
+        }
+    }
+
+    private func stepSearch(_ delta: Int) {
+        let i = searchIndex + delta
+        guard searchResults.indices.contains(i) else { return }
+        searchIndex = i
+        jump(to: searchResults[i].id)
     }
 
     // MARK: - 回覆列
@@ -804,6 +954,7 @@ private struct Bubble: View {
                 if !caption.text.isEmpty {
                     Text(RichText.attributed(caption, outgoing: outgoing))
                         .font(.system(size: fontSize))
+                        .textSelection(.enabled)
                         .multilineTextAlignment(.leading)
                 }
                 meta
@@ -824,6 +975,7 @@ private struct Bubble: View {
                 if !caption.text.isEmpty {
                     Text(RichText.attributed(caption, outgoing: outgoing))
                         .font(.system(size: fontSize))
+                        .textSelection(.enabled)
                         .multilineTextAlignment(.leading)
                 }
                 meta
@@ -852,6 +1004,7 @@ private struct Bubble: View {
             BubbleContentLayout(maxWidth: 540) {
                 Text(bodyText)
                     .font(.system(size: fontSize))
+                    .textSelection(.enabled)
                     .multilineTextAlignment(.leading)
                 meta
             }

@@ -67,6 +67,13 @@ struct ChatItem: Identifiable, Equatable {
     var unreadMentionCount: Int = 0
     /// 私聊／群組／頻道（決定副標題、靜音預設值）
     var type: ChatType? = nil
+    /// B1：完整通知設定（改靜音時要整份送回 TDLib）
+    var notificationSettings: ChatNotificationSettings? = nil
+    /// B1：手動「標示為未讀」
+    var isMarkedAsUnread: Bool = false
+    /// B1：刪除聊天時可否也為對方刪除
+    var canBeDeletedForAllUsers: Bool = false
+    var canBeDeletedOnlyForSelf: Bool = false
 }
 
 /// A10：某人在某聊天正在做的動作（輸入、傳照片…）
@@ -115,6 +122,10 @@ final class TelegramService: ObservableObject {
     @Published var scopeMuteFor: [String: Int] = [:]
     // A13：下載進度（0–1）
     @Published var fileProgress: [Int: Double] = [:]
+    // A15：置頂訊息有變動時 +1，聊天室據此重新抓
+    @Published var pinnedVersion: [Int64: Int] = [:]
+    // A14：打開聊天後要跳到哪一則（全域搜尋結果點進去）
+    @Published var pendingJump: [Int64: Int64] = [:]
 
     private let manager: TDLibClientManager
     private(set) var client: TDLibClient!
@@ -199,7 +210,11 @@ final class TelegramService: ObservableObject {
                 muteFor: c.notificationSettings.muteFor,
                 useDefaultMute: c.notificationSettings.useDefaultMuteFor,
                 unreadMentionCount: c.unreadMentionCount,
-                type: c.type
+                type: c.type,
+                notificationSettings: c.notificationSettings,
+                isMarkedAsUnread: c.isMarkedAsUnread,
+                canBeDeletedForAllUsers: c.canBeDeletedForAllUsers,
+                canBeDeletedOnlyForSelf: c.canBeDeletedOnlyForSelf
             )
             applyPositions(c.positions, chatId: c.id)
 
@@ -275,6 +290,8 @@ final class TelegramService: ObservableObject {
             refreshMessage(chatId: u.chatId, messageId: u.messageId)
         case .updateMessageIsPinned(let u):
             refreshMessage(chatId: u.chatId, messageId: u.messageId)
+            // A15：通知聊天室重新抓置頂訊息
+            pinnedVersion[u.chatId, default: 0] += 1
 
         case .updateUserStatus(let u):
             userStatus[u.userId] = u.status
@@ -307,6 +324,9 @@ final class TelegramService: ObservableObject {
         case .updateChatNotificationSettings(let u):
             chats[u.chatId]?.muteFor = u.notificationSettings.muteFor
             chats[u.chatId]?.useDefaultMute = u.notificationSettings.useDefaultMuteFor
+            chats[u.chatId]?.notificationSettings = u.notificationSettings
+        case .updateChatIsMarkedAsUnread(let u):
+            chats[u.chatId]?.isMarkedAsUnread = u.isMarkedAsUnread
         case .updateScopeNotificationSettings(let u):
             scopeMuteFor[Self.scopeKey(u.scope)] = u.notificationSettings.muteFor
         case .updateChatUnreadMentionCount(let u):
