@@ -561,6 +561,11 @@ final class TelegramService: ObservableObject {
         _ = try? await client.viewMessages(
             chatId: chatId, forceRead: true, messageIds: [last.id], source: nil
         )
+        // 一併清掉 @ 提及與表情回應的未讀標記（否則列表上的 @ 會一直留著）
+        if (chats[chatId]?.unreadMentionCount ?? 0) > 0 {
+            _ = try? await client.readAllChatMentions(chatId: chatId)
+        }
+        _ = try? await client.readAllChatReactions(chatId: chatId)
     }
 
     /// 被回覆訊息的快取（不在目前載入範圍內的才需要另外抓）

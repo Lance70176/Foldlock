@@ -272,13 +272,19 @@ struct ChatView: View {
                         )
                         .id(m.id)
                     }
-                    // 底部哨兵：看得到 = 在最底部
+                    // 底部錨點（捲到底用）
                     Color.clear.frame(height: 1)
                         .id("bottom")
-                        .onAppear { atBottom = true }
-                        .onDisappear { atBottom = false }
                 }
                 .padding(12)
+            }
+            // 一開始就從底部排版，避免延遲排版的估計高度讓最後一則被擠出畫面
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            // 「在底部」用實際捲動位置判斷（離底 120pt 內都算），不靠 1pt 哨兵是否出現
+            .onScrollGeometryChange(for: Bool.self) { g in
+                g.contentOffset.y + g.containerSize.height >= g.contentSize.height - 120
+            } action: { _, near in
+                atBottom = near
             }
             .overlay(alignment: .bottomTrailing) {
                 if !atBottom { jumpToLatest(proxy) }
@@ -295,6 +301,11 @@ struct ChatView: View {
                 } else if atBottom || items.last?.isOutgoing == true {
                     // 只有在底部、或自己剛發訊息時才自動捲到底；往上看舊訊息時不打擾
                     scrollToBottom(proxy, animated: true)
+                    // 新訊息的表情回應／圖片排好後高度會變，再補捲一次
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(250))
+                        if atBottom { proxy.scrollTo("bottom", anchor: .bottom) }
+                    }
                 }
                 if atBottom { Task { await telegram.markRead(chatId: chat.id) } }
             }
@@ -332,13 +343,18 @@ struct ChatView: View {
     private func initialScrollIfNeeded(_ proxy: ScrollViewProxy) {
         guard !didInitialScroll, !items.isEmpty else { return }
         didInitialScroll = true
-        if let first = firstUnreadId {
-            proxy.scrollTo(first, anchor: .top)
-        } else {
-            scrollToBottom(proxy, animated: false)
+        let target = firstUnreadId
+        let place = {
+            if let target { proxy.scrollTo(target, anchor: .top) } else { proxy.scrollTo("bottom", anchor: .bottom) }
         }
+        place()
         Task {
-            try? await Task.sleep(for: .milliseconds(800))
+            // 延遲排版的列、表情回應、圖片尺寸會陸續長高；排版穩定前補捲幾次
+            for ms in [60, 200, 450] {
+                try? await Task.sleep(for: .milliseconds(ms))
+                place()
+            }
+            try? await Task.sleep(for: .milliseconds(100))
             readyForOlder = true
             await telegram.markRead(chatId: chat.id)
         }
@@ -892,6 +908,13 @@ private struct Bubble: View {
         return AttributedString(message.content.previewText)
     }
 
+    /// A11：文字訊息附帶的連結預覽（不支援的類型不顯示）
+    private var linkPreview: LinkPreview? {
+        guard case .messageText(let t) = message.content, let p = t.linkPreview else { return nil }
+        if case .linkPreviewTypeUnsupported = p.type, p.title.isEmpty, p.description.text.isEmpty { return nil }
+        return p
+    }
+
     /// 可複製的文字：一般訊息的內容或圖片／影片的說明
     private var copyText: String {
         switch message.content {
@@ -1039,10 +1062,22 @@ private struct Bubble: View {
             replyHeader
             // 泡泡寬度貼合內容：文字與「時間＋打勾」取較寬者，不再撐滿整行
             BubbleContentLayout(maxWidth: 540) {
-                Text(bodyText)
-                    .font(.system(size: fontSize))
-                    .textSelection(.enabled)
-                    .multilineTextAlignment(.leading)
+                if let preview = linkPreview {
+                    // A11：文字＋連結預覽卡當成一塊內容，時間仍排在右下
+                    VStack(alignment: .leading, spacing: 6) {
+                        if preview.showAboveText { LinkPreviewCard(preview: preview, outgoing: outgoing) }
+                        Text(bodyText)
+                            .font(.system(size: fontSize))
+                            .textSelection(.enabled)
+                            .multilineTextAlignment(.leading)
+                        if !preview.showAboveText { LinkPreviewCard(preview: preview, outgoing: outgoing) }
+                    }
+                } else {
+                    Text(bodyText)
+                        .font(.system(size: fontSize))
+                        .textSelection(.enabled)
+                        .multilineTextAlignment(.leading)
+                }
                 meta
             }
         }
