@@ -20,11 +20,15 @@ struct PasscodeField: View {
                             .frame(width: 14, height: 14)
                     }
                 }
-                // 隱藏的輸入框負責接收鍵盤
+                // 隱藏的輸入框負責接收鍵盤。
+                // 去掉外框與焦點效果，否則 App 在前景時 macOS 會在圓點下畫一個藍色焦點框
                 SecureField("", text: $code)
+                    .textFieldStyle(.plain)
+                    .focusEffectDisabled()
                     .focused($focused)
                     .frame(width: 1, height: 1)
                     .opacity(0.01)
+                    .allowsHitTesting(false)
                     .onChange(of: code) { _, new in
                         let digits = String(new.filter(\.isASCIIDigit).prefix(n))
                         if digits != new { code = digits; return }

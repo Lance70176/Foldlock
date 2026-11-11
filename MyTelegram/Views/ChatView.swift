@@ -751,6 +751,7 @@ struct ChatView: View {
 /// 日期分隔線：今天／昨天／日期
 private struct DateSeparator: View {
     let date: Foundation.Date
+    @AppStorage(UIScale.key) private var ui = UIScale.default
 
     var body: some View {
         Group {
@@ -764,7 +765,7 @@ private struct DateSeparator: View {
                 Text(date, format: .dateTime.year().month().day())
             }
         }
-        .font(.caption.weight(.semibold))
+        .font(.system(size: 11 * ui, weight: .semibold))
         .foregroundStyle(.secondary)
         .padding(.horizontal, 10).padding(.vertical, 3)
         .background(Capsule().fill(.quaternary))
@@ -840,6 +841,7 @@ private struct Bubble: View {
     let onAvatarTap: () -> Void
 
     @AppStorage(ChatFontSize.key) private var fontSize = ChatFontSize.default
+    @AppStorage(UIScale.key) private var ui = UIScale.default
     /// 右鍵選單（表情列＋功能）是否開著
     @State private var showMenu = false
 
@@ -1045,7 +1047,7 @@ private struct Bubble: View {
     @ViewBuilder
     private var senderLabel: some View {
         if !outgoing, let sender {
-            Text(sender).font(.caption.bold()).foregroundStyle(.tint)
+            Text(sender).font(.system(size: 11 * ui, weight: .bold)).foregroundStyle(.tint)
         }
     }
 
@@ -1053,7 +1055,7 @@ private struct Bubble: View {
         HStack(spacing: 4) {
             if message.editDate > 0 { Text(L("已編輯")).font(.caption2) }
             Text(message.dateValue, format: .dateTime.hour().minute())
-                .font(.caption2)
+                .font(.system(size: 10 * ui))
             if let status {
                 StatusTicks(status: status, color: .white.opacity(0.9))
             }

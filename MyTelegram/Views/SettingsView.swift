@@ -23,6 +23,14 @@ enum ChatFontSize {
     static func clamp(_ v: Double) -> Double { min(max(v, range.lowerBound), range.upperBound) }
 }
 
+/// 介面大小（倍率）：聊天列表、資料夾欄、側欄寬度、發送者名稱與時間等一起縮放。
+/// 訊息內文另由「訊息文字大小」控制。
+enum UIScale {
+    static let key = "ui.scale"
+    static let `default`: Double = 1.0
+    static let range: ClosedRange<Double> = 0.85...1.4
+}
+
 /// C1 外觀：跟隨系統／淺色／深色（整個 App 一起切換，含設定與聊天視窗）
 enum AppearanceMode: String, CaseIterable, Identifiable {
     case system, light, dark
@@ -55,9 +63,26 @@ private struct GeneralSettingsView: View {
     @EnvironmentObject private var language: LanguageManager
     @AppStorage(ChatFontSize.key) private var fontSize = ChatFontSize.default
     @AppStorage(AppearanceMode.key) private var appearance = AppearanceMode.system
+    @AppStorage(UIScale.key) private var uiScale = UIScale.default
 
     var body: some View {
         Form {
+            Section {
+                HStack {
+                    Image(systemName: "textformat.size.smaller")
+                    Slider(value: $uiScale, in: UIScale.range, step: 0.05)
+                    Image(systemName: "textformat.size.larger")
+                    Text("\(Int((uiScale * 100).rounded()))%").monospacedDigit().frame(width: 44, alignment: .trailing)
+                }
+                Button(L("恢復預設大小")) { uiScale = UIScale.default }
+                    .disabled(uiScale == UIScale.default)
+            } header: {
+                Text(L("介面大小"))
+            } footer: {
+                Text(L("放大聊天列表、資料夾欄、名稱與時間等介面元素；訊息內文請用下方的「訊息文字大小」。"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
             Section {
                 Picker(L("外觀"), selection: $appearance) {
                     ForEach(AppearanceMode.allCases) { Text($0.label).tag($0) }
@@ -103,6 +128,6 @@ private struct GeneralSettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(height: 560) // 固定高度：內容較長時可捲動，避免超出螢幕被裁掉
     }
 }

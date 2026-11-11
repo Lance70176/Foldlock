@@ -4,6 +4,7 @@ import TDLibKit
 struct MainView: View {
     @EnvironmentObject private var telegram: TelegramService
     @State private var selection: Int64?
+    @AppStorage(UIScale.key) private var ui = UIScale.default
     @State private var search = ""
     /// 目前看的列表：全部、某個資料夾、或封存
     @State private var list: ChatListKey = .main
@@ -17,6 +18,9 @@ struct MainView: View {
     @State private var previewing: ChatItem?
     @State private var confirmClear: ChatItem?
     @State private var confirmLeave: ChatItem?
+    /// 新增／編輯資料夾
+    @State private var editingFolder: FolderEditTarget?
+    @State private var confirmDeleteFolder: ChatFolderInfo?
 
     private var visibleChats: [ChatItem] {
         // 搜尋時一律從「全部」找，比較符合直覺
@@ -34,12 +38,17 @@ struct MainView: View {
         NavigationSplitView {
             HStack(spacing: 0) {
                 if !telegram.folders.isEmpty {
-                    FolderRail(selection: $list)
+                    FolderRail(
+                        selection: $list,
+                        onNew: { editingFolder = FolderEditTarget(folderId: nil) },
+                        onEdit: { editingFolder = FolderEditTarget(folderId: $0) },
+                        onDelete: { id in confirmDeleteFolder = telegram.folders.first { $0.id == id } }
+                    )
                     Divider()
                 }
                 chatList
             }
-            .navigationSplitViewColumnWidth(min: 340, ideal: 390)
+            .navigationSplitViewColumnWidth(min: 340 * ui, ideal: 390 * ui)
             .toolbar {
                 ToolbarItem {
                     Menu {
@@ -77,6 +86,24 @@ struct MainView: View {
             Task { await telegram.loadAllChats(in: new) }
         }
         .onChange(of: search) { _, q in runGlobalSearch(q) }
+        .sheet(item: $editingFolder) { target in
+            FolderEditor(target: target)
+        }
+        .confirmationDialog(
+            L("刪除資料夾「%@」？", confirmDeleteFolder?.name.text.text ?? ""),
+            isPresented: Binding(get: { confirmDeleteFolder != nil }, set: { if !$0 { confirmDeleteFolder = nil } }),
+            titleVisibility: .visible
+        ) {
+            if let f = confirmDeleteFolder {
+                Button(L("刪除"), role: .destructive) {
+                    if list == .folder(f.id) { list = .main }
+                    Task { await telegram.deleteFolder(f.id) }
+                }
+            }
+            Button(L("取消"), role: .cancel) {}
+        } message: {
+            Text(L("聊天本身不會被刪除。"))
+        }
         .sheet(item: $previewing) { chat in
             ChatPreview(chat: chat) { selection = chat.id }
         }
@@ -152,23 +179,25 @@ struct MainView: View {
                 Label(archived ? L("取消封存") : L("封存"), systemImage: archived ? "tray.and.arrow.up" : "archivebox")
             }
         }
-        if !telegram.folders.isEmpty {
-            Menu {
-                ForEach(telegram.folders, id: \.id) { f in
-                    let inFolder = chat.positions[.folder(f.id)] != nil
-                    Button {
-                        Task { await telegram.setInFolder(chat.id, folderId: f.id, include: !inFolder) }
-                    } label: {
-                        if inFolder {
-                            Label(f.name.text.text, systemImage: "checkmark")
-                        } else {
-                            Text(f.name.text.text)
-                        }
+        Menu {
+            ForEach(telegram.folders, id: \.id) { f in
+                let inFolder = chat.positions[.folder(f.id)] != nil
+                Button {
+                    Task { await telegram.setInFolder(chat.id, folderId: f.id, include: !inFolder) }
+                } label: {
+                    if inFolder {
+                        Label(f.name.text.text, systemImage: "checkmark")
+                    } else {
+                        Text(f.name.text.text)
                     }
                 }
-            } label: {
-                Label(L("加入到資料夾…"), systemImage: "folder.badge.plus")
             }
+            if !telegram.folders.isEmpty { Divider() }
+            Button { editingFolder = FolderEditTarget(folderId: nil, preselect: chat.id) } label: {
+                Label(L("新增資料夾…"), systemImage: "folder.badge.plus")
+            }
+        } label: {
+            Label(L("加入到資料夾…"), systemImage: "folder.badge.plus")
         }
         Divider()
         Button { confirmClear = chat } label: {
@@ -281,6 +310,10 @@ struct MainView: View {
 private struct FolderRail: View {
     @EnvironmentObject private var telegram: TelegramService
     @Binding var selection: ChatListKey
+    @AppStorage(UIScale.key) private var ui = UIScale.default
+    let onNew: () -> Void
+    let onEdit: (Int) -> Void
+    let onDelete: (Int) -> Void
 
     private struct Item: Identifiable {
         let key: ChatListKey
@@ -292,7 +325,7 @@ private struct FolderRail: View {
     /// 「全部」依 mainListPosition 插在使用者設定的位置
     private var items: [Item] {
         var result = telegram.folders.map {
-            Item(key: .folder($0.id), name: $0.name.text.text, icon: Self.symbol(for: $0.icon.name))
+            Item(key: .folder($0.id), name: $0.name.text.text, icon: FolderIcons.symbol(for: $0.icon.name))
         }
         let all = Item(key: .main, name: L("全部"), icon: "bubble.left.and.bubble.right.fill")
         result.insert(all, at: min(max(telegram.mainListPosition, 0), result.count))
@@ -308,27 +341,48 @@ private struct FolderRail: View {
                     } label: {
                         VStack(spacing: 4) {
                             Image(systemName: item.icon)
-                                .font(.system(size: 22))
-                                .frame(width: 34, height: 28)
+                                .font(.system(size: 22 * ui))
+                                .frame(width: 34 * ui, height: 28 * ui)
                                 .overlay(alignment: .topTrailing) {
                                     badge(for: item.key)
                                 }
                             Text(item.name)
-                                .font(.system(size: 10.5, weight: selection == item.key ? .semibold : .regular))
+                                .font(.system(size: 10.5 * ui, weight: selection == item.key ? .semibold : .regular))
                                 .lineLimit(2)
                                 .multilineTextAlignment(.center)
                         }
-                        .frame(width: 64)
+                        .frame(width: 64 * ui)
                         .foregroundStyle(selection == item.key ? Color.accentColor : .secondary)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .help(item.name)
+                    .contextMenu {
+                        if case .folder(let id) = item.key {
+                            Button(L("編輯資料夾…")) { onEdit(id) }
+                            Button(L("往上移")) { Task { await telegram.moveFolder(id, by: -1) } }
+                                .disabled(telegram.folders.first?.id == id)
+                            Button(L("往下移")) { Task { await telegram.moveFolder(id, by: 1) } }
+                                .disabled(telegram.folders.last?.id == id)
+                            Divider()
+                            Button(L("刪除資料夾"), role: .destructive) { onDelete(id) }
+                        }
+                    }
                 }
             }
             .padding(.vertical, 12)
+
+            Button(action: onNew) {
+                Image(systemName: "plus")
+                    .font(.system(size: 15, weight: .semibold))
+                    .frame(width: 34, height: 30)
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help(L("新增資料夾"))
+            .padding(.bottom, 12)
         }
-        .frame(width: 72)
+        .frame(width: 72 * ui)
         .background(.bar)
     }
 
@@ -345,41 +399,6 @@ private struct FolderRail: View {
         }
     }
 
-    /// TDLib 資料夾圖示名稱 → SF Symbols
-    static func symbol(for name: String) -> String {
-        switch name {
-        case "All": return "bubble.left.and.bubble.right.fill"
-        case "Unread": return "envelope.badge.fill"
-        case "Unmuted": return "bell.fill"
-        case "Bots": return "cpu.fill"
-        case "Channels": return "megaphone.fill"
-        case "Groups": return "person.3.fill"
-        case "Private": return "person.fill"
-        case "Setup": return "list.bullet"
-        case "Cat": return "cat.fill"
-        case "Crown": return "crown.fill"
-        case "Favorite": return "star.fill"
-        case "Flower": return "camera.macro"
-        case "Game": return "gamecontroller.fill"
-        case "Home": return "house.fill"
-        case "Love": return "heart.fill"
-        case "Mask": return "theatermasks.fill"
-        case "Party": return "party.popper.fill"
-        case "Sport": return "sportscourt.fill"
-        case "Study": return "graduationcap.fill"
-        case "Trade": return "chart.line.uptrend.xyaxis"
-        case "Travel": return "airplane"
-        case "Work": return "briefcase.fill"
-        case "Airplane": return "airplane"
-        case "Book": return "book.fill"
-        case "Light": return "lightbulb.fill"
-        case "Like": return "hand.thumbsup.fill"
-        case "Money": return "dollarsign.circle.fill"
-        case "Note": return "music.note"
-        case "Palette": return "paintpalette.fill"
-        default: return "folder.fill" // Custom 等
-        }
-    }
 }
 
 private struct ArchiveRow: View {
@@ -426,34 +445,35 @@ private struct ChatRow: View {
     let online: Bool
     /// A9：有草稿且不是目前開著的聊天
     let showDraft: Bool
+    @AppStorage(UIScale.key) private var ui = UIScale.default
 
     var body: some View {
         HStack(spacing: 10) {
             Group {
                 if isSaved {
-                    SavedMessagesAvatar(size: 44)
+                    SavedMessagesAvatar(size: 44 * ui)
                 } else {
                     Avatar(
                         title: chat.title, id: chat.id,
-                        photo: chat.photo?.small, minithumbnail: chat.photo?.minithumbnail, size: 44
+                        photo: chat.photo?.small, minithumbnail: chat.photo?.minithumbnail, size: 44 * ui
                     )
                 }
             }
             .overlay(alignment: .bottomTrailing) {
                 if online {
                     Circle().fill(Color.green)
-                        .frame(width: 12, height: 12)
+                        .frame(width: 12 * ui, height: 12 * ui)
                         .overlay(Circle().strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 2))
                 }
             }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
-                    Text(isSaved ? L("儲存的訊息") : chat.title).font(.headline).lineLimit(1)
+                    Text(isSaved ? L("儲存的訊息") : chat.title).font(.system(size: 13.5 * ui, weight: .semibold)).lineLimit(1)
                     if muted {
-                        Image(systemName: "speaker.slash.fill").font(.caption2).foregroundStyle(.tertiary)
+                        Image(systemName: "speaker.slash.fill").font(.system(size: 10 * ui)).foregroundStyle(.tertiary)
                     }
                     if pinned {
-                        Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.secondary)
+                        Image(systemName: "pin.fill").font(.system(size: 10 * ui)).foregroundStyle(.secondary)
                     }
                     Spacer()
                     if let status {
@@ -461,7 +481,7 @@ private struct ChatRow: View {
                     }
                     if let m = chat.lastMessage {
                         Text(m.dateValue, format: Self.timeFormat(for: m.dateValue))
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.system(size: 11 * ui)).foregroundStyle(.secondary)
                     }
                 }
                 HStack(spacing: 4) {
@@ -470,33 +490,33 @@ private struct ChatRow: View {
                     if chat.unreadMentionCount > 0 {
                         // 有人 @我：藍色 @ 標記（就算聊天靜音也顯示）
                         Text("@")
-                            .font(.caption.bold()).foregroundStyle(.white)
-                            .frame(width: 20, height: 20)
+                            .font(.system(size: 11 * ui, weight: .bold)).foregroundStyle(.white)
+                            .frame(width: 20 * ui, height: 20 * ui)
                             .background(Circle().fill(Color.accentColor))
                     }
                     if chat.unreadCount > 0 {
                         Text(chat.unreadCount > 999 ? "999+" : "\(chat.unreadCount)")
-                            .font(.caption2.bold()).foregroundStyle(.white)
+                            .font(.system(size: 10.5 * ui, weight: .bold)).foregroundStyle(.white)
                             .padding(.horizontal, 6).padding(.vertical, 2)
                             .background(Capsule().fill(muted ? AnyShapeStyle(Color.gray) : AnyShapeStyle(.tint)))
                     }
                 }
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 4 * ui)
     }
 
     /// 預覽：正在輸入 > 草稿 > 最後一則訊息
     @ViewBuilder
     private var preview: some View {
         if let typing {
-            Text(typing).font(.subheadline).foregroundStyle(.tint).lineLimit(1)
+            Text(typing).font(.system(size: 12.5 * ui)).foregroundStyle(.tint).lineLimit(1)
         } else if showDraft {
             (Text(L("草稿：")).foregroundStyle(.red) + Text(chat.draftText).foregroundStyle(.secondary))
-                .font(.subheadline).lineLimit(1)
+                .font(.system(size: 12.5 * ui)).lineLimit(1)
         } else {
             Text(chat.lastMessage?.content.previewText ?? "")
-                .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                .font(.system(size: 12.5 * ui)).foregroundStyle(.secondary).lineLimit(1)
         }
     }
 
