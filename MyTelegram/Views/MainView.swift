@@ -328,7 +328,14 @@ struct MainView: View {
                 )
                 // L3：選取列用主題色圓角底＋白字（不用系統選取色）
                 .contentShape(Rectangle())
-                .onTapGesture { selection = chat.id }
+                .onTapGesture {
+                    // 再點一次已選取的聊天：捲到最新訊息（跟官方一樣）
+                    if selection == chat.id {
+                        NotificationCenter.default.post(name: .scrollChatToBottom, object: nil, userInfo: ["chatId": chat.id])
+                    } else {
+                        selection = chat.id
+                    }
+                }
                 .listRowBackground(
                     RoundedRectangle(cornerRadius: 10)
                         .fill(selection == chat.id ? AnyShapeStyle(AccentTheme.current.color) : AnyShapeStyle(Color.clear))
@@ -534,6 +541,17 @@ private struct ChatRow: View {
         return (s.id, m.isOutgoing ? L("您") : s.title, s.photo)
     }
 
+    /// 相簿：最後一張通常沒說明，從已載入的同一組照片找說明（官方預覽也是顯示相簿說明）
+    private func albumCaption(_ m: Message) -> String? {
+        let aid = m.mediaAlbumId.rawValue
+        guard aid != 0 else { return nil }
+        for x in telegram.messages[m.chatId] ?? [] where x.mediaAlbumId.rawValue == aid {
+            if case .messagePhoto(let p) = x.content, !p.caption.text.isEmpty { return p.caption.text }
+            if case .messageVideo(let v) = x.content, !v.caption.text.isEmpty { return v.caption.text }
+        }
+        return nil
+    }
+
     /// L6：照片／影片的預覽小縮圖
     private var previewThumb: Minithumbnail? {
         switch chat.lastMessage?.content {
@@ -549,7 +567,7 @@ private struct ChatRow: View {
         guard let m = chat.lastMessage else { return "" }
         if previewThumb != nil {
             switch m.content {
-            case .messagePhoto(let p): return p.caption.text.isEmpty ? L("圖片") : p.caption.text
+            case .messagePhoto(let p): return p.caption.text.isEmpty ? (albumCaption(m) ?? L("圖片")) : p.caption.text
             case .messageVideo(let v): return v.caption.text.isEmpty ? L("影片") : v.caption.text
             case .messageAnimation(let a): return a.caption.text.isEmpty ? "GIF" : a.caption.text
             default: break
@@ -637,7 +655,9 @@ private struct ChatRow: View {
             // L2：傳送者（小頭像＋名字）一行、訊息一行
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
-                    Avatar(title: g.name, id: g.id, photo: g.photo, size: 15 * ui)
+                    if chat.lastMessage?.isOutgoing != true {
+                        Avatar(title: g.name, id: g.id, photo: g.photo, size: 15 * ui)
+                    }
                     Text(g.name).font(.system(size: 12.5 * ui)).foregroundStyle(primaryStyle).lineLimit(1)
                 }
                 messageLine(lines: 1)

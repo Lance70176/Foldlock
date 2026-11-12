@@ -50,6 +50,15 @@ struct Avatar: View {
     var minithumbnail: Minithumbnail? = nil
     var size: CGFloat = 40
 
+    /// 跟官方一樣：使用者取「名字首字＋姓氏首字」（Louis DB → LD、【运维】甘 道夫 → 【道）；群組取第一個字
+    private var initialsText: String {
+        if id > 0, let u = telegram.users[id] {
+            let s = [u.firstName.first, u.lastName.first].compactMap { $0 }.map(String.init).joined().uppercased()
+            if !s.isEmpty { return s }
+        }
+        return String(title.first ?? "?").uppercased()
+    }
+
 
     var body: some View {
         Group {
@@ -59,7 +68,7 @@ struct Avatar: View {
                 Image(nsImage: img).resizable().scaledToFill().blur(radius: 2)
             } else {
                 // L6／M3：跟官方一樣用 Telegram 指定的顏色；首字母去掉括號符號、英文取兩個字母
-                let initials = PeerColor.initials(title)
+                let initials = initialsText
                 Circle()
                     .fill(PeerColor.avatarGradient(telegram.peerColorIndex(id: id)))
                     .overlay(

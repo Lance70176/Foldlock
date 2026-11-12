@@ -148,6 +148,46 @@ struct ChatView: View {
                          colorIndex: target.map { telegram.peerColorIndex(of: $0) } ?? 5, thumb: thumb)
     }
 
+    // MARK: 相簿（多張照片一起傳）：同一個 mediaAlbumId 的連續訊息合成一列
+
+    private struct Row {
+        let index: Int
+        let message: Message
+        let album: [Message]
+    }
+
+    private static func albumId(_ m: Message) -> Int64 { m.mediaAlbumId.rawValue }
+
+    /// 要顯示的列：相簿只留第一則當代表，其餘併進 album
+    private var rows: [Row] {
+        var out: [Row] = []
+        var i = 0
+        while i < items.count {
+            let m = items[i]
+            var album = [m]
+            let aid = Self.albumId(m)
+            if aid != 0 {
+                var j = i + 1
+                while j < items.count, Self.albumId(items[j]) == aid {
+                    album.append(items[j])
+                    j += 1
+                }
+            }
+            out.append(Row(index: i, message: m, album: album))
+            i += album.count
+        }
+        return out
+    }
+
+    /// 相簿裡的某一則 → 該相簿第一則（只有第一則有 .id 可捲到）
+    private func rowLeader(_ id: Int64) -> Int64 {
+        guard var i = items.firstIndex(where: { $0.id == id }) else { return id }
+        let aid = Self.albumId(items[i])
+        guard aid != 0 else { return id }
+        while i > 0, Self.albumId(items[i - 1]) == aid { i -= 1 }
+        return items[i].id
+    }
+
     /// 這則是不是一串的開頭：換人、跨日、未讀線、相隔超過 5 分鐘都算新的一串
     private func isFirstOfRun(_ i: Int) -> Bool {
         guard i > 0 else { return true }
@@ -360,9 +400,10 @@ struct ChatView: View {
     private var messageList: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: layout == .flat ? 3 : 6) {
+                LazyVStack(spacing: layout == .flat ? 10 : 6) {
                     olderLoader(proxy)
-                    ForEach(Array(items.enumerated()), id: \.element.id) { i, m in
+                    ForEach(rows, id: \.message.id) { row in
+                        let i = row.index, m = row.message
                         VStack(spacing: 6) {
                             if needsDateHeader(i) { DateSeparator(date: m.dateValue) }
                             if m.id == firstUnreadId { UnreadSeparator() }
@@ -373,7 +414,8 @@ struct ChatView: View {
                                 isGroup: chat.id < 0,
                                 status: telegram.outgoingStatus(of: m),
                                 firstOfRun: isFirstOfRun(i),
-                                lastOfRun: isLastOfRun(i),
+                                lastOfRun: isLastOfRun(i + row.album.count - 1),
+                                album: row.album,
                                 avatar: telegram.senderAvatar(of: m),
                                 reply: replyInfo(for: m),
                                 onReply: {
@@ -382,7 +424,7 @@ struct ChatView: View {
                                 },
                                 // X1：跟搜尋、置頂列一樣：沒載入就先載入，捲過去並反白
                                 onJumpToReply: { id in jump(to: id) },
-                                onOpenPhoto: { viewingPhoto = m.id },
+                                onOpenPhoto: { viewingPhoto = $0 },
                                 onEdit: m.isOutgoing && Self.isText(m) ? { beginEdit(m) } : nil,
                                 onDelete: { beginDelete(m) },
                                 onForward: { forwarding = m },
@@ -415,6 +457,11 @@ struct ChatView: View {
                 if !atBottom { jumpToLatest(proxy) }
             }
             .onAppear { initialScrollIfNeeded(proxy) }
+            .onReceive(NotificationCenter.default.publisher(for: .scrollChatToBottom)) { note in
+                guard note.userInfo?["chatId"] as? Int64 == chat.id else { return }
+                scrollToBottom(proxy, animated: true)
+                Task { await telegram.markRead(chatId: chat.id) }
+            }
             .onChange(of: scrollTarget) { _, target in
                 guard let target else { return }
                 withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(target, anchor: .center) }
@@ -606,9 +653,10 @@ struct ChatView: View {
     // MARK: - 跳到某則訊息（置頂、搜尋共用）
 
     /// 確保訊息已載入（不在目前範圍就以它為中心載一段），捲過去並反白 1.5 秒
-    private func jump(to id: Int64) {
+    private func jump(to target: Int64) {
         Task {
-            await telegram.ensureLoaded(chatId: chat.id, messageId: id)
+            await telegram.ensureLoaded(chatId: chat.id, messageId: target)
+            let id = rowLeader(target)
             scrollTarget = id
             highlighted = id
             try? await Task.sleep(for: .milliseconds(1500))
@@ -1001,12 +1049,15 @@ private struct Bubble: View {
     let firstOfRun: Bool
     /// 這一串的最後一則（泡泡：頭像放在最後一則旁邊）
     let lastOfRun: Bool
+    /// 相簿（多張照片一起傳）：包含自己在內的整組訊息；一般訊息只有自己
+    let album: [Message]
     let avatar: (id: Int64, title: String, photo: File?)
     /// 這則是回覆時，被回覆訊息的摘要
     let reply: ReplyInfo?
     let onReply: () -> Void
     let onJumpToReply: (Int64) -> Void
-    let onOpenPhoto: () -> Void
+    /// 點照片：開檢視器（帶照片那則的 id）
+    let onOpenPhoto: (Int64) -> Void
     /// 自己的文字訊息才有
     let onEdit: (() -> Void)?
     let onDelete: () -> Void
@@ -1022,6 +1073,53 @@ private struct Bubble: View {
     @State private var showMenu = false
 
     private var flat: Bool { layout == .flat }
+    private var isAlbum: Bool { album.count > 1 }
+
+    /// 相簿的說明：哪一則有寫就用哪一則
+    private var albumCaption: FormattedText {
+        for m in album {
+            switch m.content {
+            case .messagePhoto(let p) where !p.caption.text.isEmpty: return p.caption
+            case .messageVideo(let v) where !v.caption.text.isEmpty: return v.caption
+            case .messageAnimation(let a) where !a.caption.text.isEmpty: return a.caption
+            case .messageDocument(let d) where !d.caption.text.isEmpty: return d.caption
+            case .messageAudio(let a) where !a.caption.text.isEmpty: return a.caption
+            default: continue
+            }
+        }
+        return FormattedText(entities: [], text: "")
+    }
+
+    /// 相簿的媒體：依序排在一起
+    private func albumMedia(maxWidth: CGFloat, maxHeight: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(album, id: \.id) { m in
+                switch m.content {
+                case .messagePhoto(let p):
+                    PhotoView(photo: p.photo, maxWidth: maxWidth, maxHeight: maxHeight, onOpen: { onOpenPhoto(m.id) })
+                case .messageVideo(let v):
+                    VideoThumbView(kind: .video(duration: v.video.duration),
+                                   thumbnail: v.video.thumbnail, minithumbnail: v.video.minithumbnail,
+                                   file: v.video.video, width: v.video.width, height: v.video.height)
+                case .messageAnimation(let a):
+                    VideoThumbView(kind: .gif,
+                                   thumbnail: a.animation.thumbnail, minithumbnail: a.animation.minithumbnail,
+                                   file: a.animation.animation, width: a.animation.width, height: a.animation.height,
+                                   mimeType: a.animation.mimeType)
+                case .messageDocument(let d):
+                    FileRow(file: d.document.document, name: d.document.fileName, icon: nil,
+                            mimeType: d.document.mimeType, outgoing: onAccent)
+                        .frame(maxWidth: maxWidth, alignment: .leading)
+                case .messageAudio(let a):
+                    FileRow(file: a.audio.audio, name: a.audio.fileName, icon: "music.note",
+                            mimeType: a.audio.mimeType, outgoing: onAccent)
+                        .frame(maxWidth: maxWidth, alignment: .leading)
+                default:
+                    EmptyView()
+                }
+            }
+        }
+    }
     private var outgoing: Bool { message.isOutgoing }
     /// 文字是否畫在主題色泡泡上（白字）：只有泡泡模式的自己訊息
     private var onAccent: Bool { outgoing && !flat }
@@ -1062,15 +1160,24 @@ private struct Bubble: View {
             metaRow(onAccent: false)
                 .padding(.top, firstOfRun ? 2 : 1)
         }
-        .padding(.top, firstOfRun ? 8 : 0)
+        .padding(.top, firstOfRun ? 10 : 0)
     }
 
     @ViewBuilder
     private var flatContent: some View {
+        if isAlbum {
+            media(caption: albumCaption) { albumMedia(maxWidth: 360, maxHeight: 400) }
+        } else {
+            flatSingle
+        }
+    }
+
+    @ViewBuilder
+    private var flatSingle: some View {
         switch message.content {
         case .messagePhoto(let p):
             media(caption: p.caption) {
-                PhotoView(photo: p.photo, maxWidth: 360, maxHeight: 400, onOpen: onOpenPhoto)
+                PhotoView(photo: p.photo, maxWidth: 360, maxHeight: 400, onOpen: { onOpenPhoto(message.id) })
             }
         case .messageVideo(let v):
             media(caption: v.caption) {
@@ -1255,11 +1362,20 @@ private struct Bubble: View {
 
     @ViewBuilder
     private var bubble: some View {
+        if isAlbum {
+            mediaBubble(caption: albumCaption, width: 320) { albumMedia(maxWidth: 320, maxHeight: 360) }
+        } else {
+            bubbleSingle
+        }
+    }
+
+    @ViewBuilder
+    private var bubbleSingle: some View {
         switch message.content {
         case .messagePhoto(let p):
             // P2／P3：照片完整顯示不裁切；說明文字寬度跟照片一樣，左右留白對稱
             mediaBubble(caption: p.caption, width: PhotoView.displaySize(of: p.photo, maxWidth: 320, maxHeight: 360).width) {
-                PhotoView(photo: p.photo, onOpen: onOpenPhoto)
+                PhotoView(photo: p.photo, onOpen: { onOpenPhoto(message.id) })
             }
         case .messageVideo(let v):
             mediaBubble(caption: v.caption, width: nil) {

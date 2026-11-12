@@ -6,6 +6,8 @@ import UniformTypeIdentifiers
 /// 開聊天的請求（點通知、點 @提及），MainView 收到後切換到該聊天
 extension Foundation.Notification.Name {
     static let openChat = Foundation.Notification.Name("MyTG.openChat")
+    /// 再點一次已選取的聊天 → 該聊天捲到最新訊息（userInfo: chatId）
+    static let scrollChatToBottom = Foundation.Notification.Name("MyTG.scrollChatToBottom")
 }
 
 extension TelegramService {
