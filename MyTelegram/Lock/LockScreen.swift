@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import SwiftUI
 
@@ -54,8 +55,11 @@ struct LockScreen: View {
         .background(.regularMaterial)
         .onReceive(tick) { now = $0 }
         .task {
-            // 一上鎖就自動跳出 Touch ID
-            if lock.canUseBiometrics { await lock.unlockWithBiometrics() }
+            // 上鎖時 App 在前景才自動跳 Touch ID；在背景就等使用者切回來再問
+            await lock.promptBiometricsIfNeeded()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await lock.promptBiometricsIfNeeded() }
         }
     }
 

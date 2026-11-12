@@ -293,8 +293,20 @@ final class AppLockManager: ObservableObject {
         return .wrong(remaining: Self.maxAttemptsBeforeCooldown - failedAttempts % Self.maxAttemptsBeforeCooldown)
     }
 
+    /// 正在等 Touch ID（多個視窗都有鎖定畫面時，只跳一次）
+    private var biometricInFlight = false
+
+    /// 自動跳 Touch ID：只有「已上鎖＋App 在前景＋沒有正在問」時才問。
+    /// App 在背景時上鎖不會跳系統視窗，等使用者切回 MyTG 才問。
+    func promptBiometricsIfNeeded() async {
+        guard isLocked, canUseBiometrics, !biometricInFlight, NSApp.isActive else { return }
+        await unlockWithBiometrics()
+    }
+
     func unlockWithBiometrics() async {
-        guard canUseBiometrics else { return }
+        guard canUseBiometrics, !biometricInFlight else { return }
+        biometricInFlight = true
+        defer { biometricInFlight = false }
         let ctx = LAContext()
         ctx.localizedFallbackTitle = L("輸入密碼")
         do {
