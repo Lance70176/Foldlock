@@ -95,6 +95,8 @@ private struct GeneralSettingsView: View {
     @AppStorage(AppearanceMode.key) private var appearance = AppearanceMode.system
     @AppStorage(UIScale.key) private var uiScale = UIScale.default
     @AppStorage(ListDensity.key) private var density = ListDensity.standard
+    @AppStorage(Autoplay.gifKey) private var autoGif = true
+    @AppStorage(Autoplay.videoKey) private var autoVideo = true
 
     var body: some View {
         Form {
@@ -134,6 +136,16 @@ private struct GeneralSettingsView: View {
                 .onChange(of: appearance) { _, new in new.apply() }
             } header: {
                 Text(L("外觀"))
+            }
+
+            Section {
+                Toggle(L("自動播放 GIF"), isOn: $autoGif)
+                Toggle(L("自動播放影片"), isOn: $autoVideo)
+            } header: {
+                Text(L("自動播放"))
+            } footer: {
+                Text(L("在聊天中靜音循環播放；影片只自動播放 15 MB 以內的。點一下用播放器開啟（有聲音）。"))
+                    .font(.caption).foregroundStyle(.secondary)
             }
 
             Section {

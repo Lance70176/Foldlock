@@ -990,7 +990,8 @@ private struct Bubble: View {
             mediaBubble(caption: a.caption) {
                 VideoThumbView(kind: .gif,
                                thumbnail: a.animation.thumbnail, minithumbnail: a.animation.minithumbnail,
-                               file: a.animation.animation, width: a.animation.width, height: a.animation.height)
+                               file: a.animation.animation, width: a.animation.width, height: a.animation.height,
+                               mimeType: a.animation.mimeType)
             }
         case .messageVideoNote(let n):
             // 圓形影片：跟貼圖一樣不加泡泡底色

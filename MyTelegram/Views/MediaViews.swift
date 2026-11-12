@@ -101,8 +101,28 @@ struct VideoThumbView: View {
     let file: File
     let width: Int
     let height: Int
+    /// GIF 的 mime：image/gif 是真正的 gif（用 NSImageView 播），其他是 mp4
+    var mimeType: String = ""
+
+    @AppStorage(Autoplay.gifKey) private var autoGif = true
+    @AppStorage(Autoplay.videoKey) private var autoVideo = true
+    /// D1：畫面上看得到才播放，滑出去就釋放播放器
+    @State private var visible = false
 
     private var isRound: Bool { if case .round = kind { return true } else { return false } }
+    private var isGif: Bool { if case .gif = kind { return true } else { return false } }
+
+    /// 這則要不要自動播放（GIF 看設定；影片另外限制大小）
+    private var autoplay: Bool {
+        if isGif { return autoGif }
+        return autoVideo && Int64(max(file.size, file.expectedSize)) <= Autoplay.maxVideoBytes
+    }
+
+    /// 已下載完成的本機路徑（自動播放用）
+    private var playablePath: String? {
+        guard autoplay, visible else { return nil }
+        return telegram.localPath(for: file)
+    }
 
     private var displaySize: CGSize {
         isRound ? CGSize(width: 200, height: 200)
@@ -126,27 +146,45 @@ struct VideoThumbView: View {
                 Color.black.opacity(0.6)
             }
 
-            // 中央：播放鍵 / 下載中
-            Group {
-                if downloading {
-                    ProgressView().controlSize(.regular).tint(.white)
-                } else if case .gif = kind {
-                    EmptyView()
+            // D1：下載完成且看得到 → 疊上靜音循環播放
+            if let playablePath {
+                if mimeType == "image/gif" {
+                    AnimatedImageView(path: playablePath)
                 } else {
-                    Image(systemName: "play.fill").font(.system(size: 22)).foregroundStyle(.white)
+                    InlineVideoPlayer(path: playablePath)
                 }
             }
-            .frame(width: 52, height: 52)
-            .background(Circle().fill(.black.opacity(downloadingOrPlayable ? 0.45 : 0)))
+
+            // 中央：播放鍵 / 下載中（自動播放中就不擋畫面）
+            if playablePath == nil || downloading {
+                Group {
+                    if downloading {
+                        ProgressView().controlSize(.regular).tint(.white)
+                    } else if isGif {
+                        EmptyView()
+                    } else {
+                        Image(systemName: "play.fill").font(.system(size: 22)).foregroundStyle(.white)
+                    }
+                }
+                .frame(width: 52, height: 52)
+                .background(Circle().fill(.black.opacity(downloadingOrPlayable ? 0.45 : 0)))
+            }
 
             // 左上角：長度或 GIF 標籤
             VStack {
-                HStack {
+                HStack(spacing: 4) {
                     Text(label)
                         .font(.caption2.monospacedDigit().bold())
                         .foregroundStyle(.white)
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(Capsule().fill(.black.opacity(0.5)))
+                    // 影片自動播放是靜音的：提示點開才有聲音
+                    if playablePath != nil && !isGif {
+                        Image(systemName: "speaker.slash.fill")
+                            .font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
+                            .padding(4)
+                            .background(Circle().fill(.black.opacity(0.5)))
+                    }
                     Spacer()
                 }
                 Spacer()
@@ -158,10 +196,13 @@ struct VideoThumbView: View {
         .clipShape(isRound ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 10)))
         .contentShape(Rectangle())
         .onTapGesture { telegram.open(file) }
-        .help(downloading ? L("下載中…") : L("點一下播放"))
+        .help(downloading ? L("下載中…") : (isGif ? L("點一下播放") : L("點一下播放（有聲音）")))
         .onAppear {
+            visible = true
             if let t = thumbnail, isDecodable(t.format) { telegram.download(t.file, priority: 16) }
+            if autoplay { telegram.download(file, priority: 8) }
         }
+        .onDisappear { visible = false }
     }
 
     private var downloadingOrPlayable: Bool {
