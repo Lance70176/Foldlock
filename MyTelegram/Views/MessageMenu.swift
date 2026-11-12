@@ -246,6 +246,7 @@ struct UserProfileView: View {
     }
 
     private var username: String? { user?.usernames?.activeUsernames.first }
+    private var isBot: Bool { if case .userTypeBot? = user?.type { return true } else { return false } }
 
     var body: some View {
         ScrollView {
@@ -272,6 +273,13 @@ struct UserProfileView: View {
                     actionButton(L("訊息"), "bubble.left.fill") {
                         dismiss()
                         Task { await telegram.openUser(userId) }
+                    }
+                    // D4：秘密聊天（機器人不支援）
+                    if !isBot && userId != telegram.me?.id {
+                        actionButton(L("秘密聊天"), "lock.fill") {
+                            dismiss()
+                            Task { await telegram.startSecretChat(with: userId) }
+                        }
                     }
                     if let username {
                         actionButton(L("分享"), "square.and.arrow.up") { copy("https://t.me/\(username)") }

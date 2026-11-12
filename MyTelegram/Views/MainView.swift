@@ -493,6 +493,7 @@ private struct ChatRow: View {
     @AppStorage(ListDensity.key) private var density = ListDensity.standard
 
     private var avatarSize: CGFloat { density.avatar * ui }
+    private var chatIsSecret: Bool { if case .chatTypeSecret? = chat.type { return true } else { return false } }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -515,7 +516,11 @@ private struct ChatRow: View {
             }
             VStack(alignment: .leading, spacing: density.lineSpacing) {
                 HStack(spacing: 4) {
+                    if case .chatTypeSecret? = chat.type {
+                        Image(systemName: "lock.fill").font(.system(size: 10.5 * ui)).foregroundStyle(.green)
+                    }
                     Text(isSaved ? L("儲存的訊息") : chat.title).font(.system(size: 13.5 * ui, weight: .semibold)).lineLimit(1)
+                        .foregroundStyle(chatIsSecret ? AnyShapeStyle(Color.green) : AnyShapeStyle(.primary))
                     if muted {
                         Image(systemName: "speaker.slash.fill").font(.system(size: 10 * ui)).foregroundStyle(.tertiary)
                     }

@@ -41,6 +41,7 @@ struct ChatView: View {
     /// 個人資料頁顯示的使用者
     @State private var profileUser: ProfileTarget?
     @State private var showGroupInfo = false
+    @State private var showKey = false
     @AppStorage(ChatBackgroundStyle.key) private var bgStyle = ChatBackgroundStyle.none
 
     struct ProfileTarget: Identifiable { let id: Int64 }
@@ -48,7 +49,18 @@ struct ChatView: View {
     /// 私聊對象的 user id（標題列「資訊」按鈕用）
     private var peerUserId: Int64? {
         if case .chatTypePrivate(let p)? = chat.type, !telegram.isSavedMessages(chat.id) { return p.userId }
+        if case .chatTypeSecret(let s)? = chat.type { return s.userId }
         return nil
+    }
+
+    /// D4：秘密聊天狀態（不是秘密聊天為 nil）
+    private var secret: SecretChat? { telegram.secretChat(of: chat.id) }
+    private var isSecretChat: Bool { if case .chatTypeSecret? = chat.type { return true } else { return false } }
+    /// 秘密聊天還沒準備好（等待對方）或已結束：不能傳訊息
+    private var secretBlocked: Bool {
+        guard isSecretChat else { return false }
+        if case .secretChatStateReady? = secret?.state { return false }
+        return true
     }
 
     /// 點頭像：使用者 → 個人資料；頻道／群組身分發言 → 打開那個聊天
@@ -133,12 +145,20 @@ struct ChatView: View {
     var body: some View {
         VStack(spacing: 0) {
             if searching { searchBar }
+            if let s = secret { SecretChatStatusBar(state: s.state, peerName: chat.title) }
             if let p = pinned, !pinnedHidden, !searching { pinnedBar(p) }
             messageList
             Divider()
-            if let e = editing { editBar(e) } else if let r = replyingTo { replyBar(r) }
-            if !attachments.isEmpty { attachmentTray }
-            composer
+            if secretBlocked {
+                // D4：等待對方上線或已結束 → 不顯示輸入框
+                Text(secret.map { if case .secretChatStateClosed = $0.state { return L("這個秘密聊天已經結束。") } else { return L("等待對方上線…") } } ?? L("等待對方上線…"))
+                    .font(.callout).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity).padding(14)
+            } else {
+                if let e = editing { editBar(e) } else if let r = replyingTo { replyBar(r) }
+                if !attachments.isEmpty { attachmentTray }
+                composer
+            }
         }
         .overlay {
             if dropTargeted {
@@ -172,6 +192,32 @@ struct ChatView: View {
         .navigationTitle(telegram.isSavedMessages(chat.id) ? L("儲存的訊息") : chat.title)
         .navigationSubtitle(telegram.subtitle(chatId: chat.id))
         .toolbar {
+            if isSecretChat {
+                // D4：自毀計時、加密金鑰
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Picker(L("自毀計時"), selection: Binding(
+                            get: { chat.autoDeleteTime },
+                            set: { v in Task { await telegram.setSelfDestruct(chat.id, seconds: v) } }
+                        )) {
+                            ForEach(TelegramService.selfDestructOptions, id: \.self) {
+                                Text(TelegramService.selfDestructLabel($0)).tag($0)
+                            }
+                        }
+                        .pickerStyle(.inline)
+                    } label: {
+                        Label(chat.autoDeleteTime > 0 ? TelegramService.selfDestructLabel(chat.autoDeleteTime) : L("自毀計時"),
+                              systemImage: chat.autoDeleteTime > 0 ? "timer.circle.fill" : "timer")
+                    }
+                    .help(L("自毀計時：對方讀了訊息之後，經過設定的時間自動刪除（雙方都刪）"))
+                    .disabled(secretBlocked)
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button { showKey = true } label: { Image(systemName: "key") }
+                        .help(L("加密金鑰"))
+                        .disabled(secret == nil || secret?.keyHash.isEmpty == true)
+                }
+            }
             if let uid = peerUserId {
                 ToolbarItem(placement: .primaryAction) {
                     Button { profileUser = ProfileTarget(id: uid) } label: {
@@ -188,6 +234,9 @@ struct ChatView: View {
                     .help(telegram.isChannel(chat) ? L("頻道資訊") : L("群組資訊"))
                 }
             }
+        }
+        .sheet(isPresented: $showKey) {
+            if let s = secret { EncryptionKeyView(keyHash: s.keyHash, peerName: chat.title) }
         }
         .sheet(isPresented: $showGroupInfo) {
             GroupInfoView(chatId: chat.id, onSearch: { if !searching { toggleSearch() } })
@@ -1121,6 +1170,9 @@ private struct Bubble: View {
     private var meta: some View {
         HStack(spacing: 4) {
             if message.editDate > 0 { Text(L("已編輯")).font(.caption2) }
+            if message.autoDeleteIn > 0 || message.selfDestructIn > 0 {
+                Image(systemName: "timer").font(.caption2)
+            }
             Text(message.dateValue, format: .dateTime.hour().minute())
                 .font(.system(size: 10 * ui))
             if let status {

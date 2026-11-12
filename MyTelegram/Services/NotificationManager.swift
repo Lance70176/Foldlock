@@ -28,7 +28,11 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
             let content = UNMutableNotificationContent()
             let hide = service.shouldHideNotificationContent()
-            if hide {
+            if service.isSecret(u.chatId) {
+                // D4：秘密聊天一律不透露內容
+                content.title = "MyTG"
+                content.body = L("你有一則新的秘密訊息")
+            } else if hide {
                 // App 鎖鎖定中：不透露是誰、說了什麼
                 content.title = "MyTG"
                 content.body = L("你有一則新訊息")

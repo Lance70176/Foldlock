@@ -110,6 +110,9 @@ extension TelegramService {
             switch chats[chatId]?.type {
             case .chatTypeBasicGroup?, .chatTypeSupergroup?:
                 _ = try await client.leaveChat(chatId: chatId)
+            case .chatTypeSecret(let s)?:
+                _ = try? await client.closeSecretChat(secretChatId: s.secretChatId)
+                _ = try await client.deleteChatHistory(chatId: chatId, removeFromChatList: true, revoke: true)
             default:
                 _ = try await client.deleteChatHistory(chatId: chatId, removeFromChatList: true, revoke: revoke)
             }

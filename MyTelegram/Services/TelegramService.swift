@@ -74,6 +74,8 @@ struct ChatItem: Identifiable, Equatable {
     /// B1：刪除聊天時可否也為對方刪除
     var canBeDeletedForAllUsers: Bool = false
     var canBeDeletedOnlyForSelf: Bool = false
+    /// D4：自毀計時（秒，0 = 關閉）
+    var autoDeleteTime: Int = 0
 }
 
 /// A10：某人在某聊天正在做的動作（輸入、傳照片…）
@@ -145,6 +147,8 @@ final class TelegramService: ObservableObject {
     private var discarded = false
     /// 點通知切帳號後要打開的聊天（主畫面出現時處理）
     @Published var pendingOpenChat: Int64?
+    /// D4：秘密聊天狀態（secret chat id → 狀態、金鑰雜湊）
+    @Published var secretChats: [Int: SecretChat] = [:]
     private var loadingLists = Set<ChatListKey>()
 
     /// 已下載完成的檔案：TDLib file id → 本機路徑（頭像、圖片）
@@ -234,7 +238,8 @@ final class TelegramService: ObservableObject {
                 notificationSettings: c.notificationSettings,
                 isMarkedAsUnread: c.isMarkedAsUnread,
                 canBeDeletedForAllUsers: c.canBeDeletedForAllUsers,
-                canBeDeletedOnlyForSelf: c.canBeDeletedOnlyForSelf
+                canBeDeletedOnlyForSelf: c.canBeDeletedOnlyForSelf,
+                autoDeleteTime: c.messageAutoDeleteTime
             )
             applyPositions(c.positions, chatId: c.id)
 
@@ -357,6 +362,12 @@ final class TelegramService: ObservableObject {
         case .updateMessageMentionRead(let u):
             chats[u.chatId]?.unreadMentionCount = u.unreadMentionCount
 
+        // D4：秘密聊天
+        case .updateSecretChat(let u):
+            secretChats[u.secretChat.id] = u.secretChat
+        case .updateChatMessageAutoDeleteTime(let u):
+            chats[u.chatId]?.autoDeleteTime = u.messageAutoDeleteTime
+
         default:
             break
         }
@@ -477,7 +488,7 @@ final class TelegramService: ObservableObject {
                     useChatInfoDatabase: true,
                     useFileDatabase: true,
                     useMessageDatabase: true,
-                    useSecretChats: false,
+                    useSecretChats: true, // D4 秘密聊天
                     useTestDc: false
                 )
             } catch {
