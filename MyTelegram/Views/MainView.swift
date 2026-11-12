@@ -60,8 +60,8 @@ struct MainView: View {
                 }
                 chatList
             }
-            // 左右分界：側欄淡灰底＋右側一條分隔線
-            .background(Color.sidebarSurface)
+            // 左右分界：側欄淡灰底（延伸到標題列，最上方不透出桌面）＋右側一條分隔線
+            .background(Color.sidebarSurface.ignoresSafeArea())
             .overlay(alignment: .trailing) {
                 Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 1)
             }
@@ -477,8 +477,8 @@ private struct FolderRail: View {
             .help(L("新增資料夾"))
             .padding(.bottom, 12)
         }
-        .frame(width: 72 * ui)
-        .background(.bar)
+        // 至少 84pt：左上角紅黃綠三顆視窗按鈕要完整落在這一欄裡
+        .frame(width: max(84, 72 * ui))
     }
 
     @ViewBuilder
