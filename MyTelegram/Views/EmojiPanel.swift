@@ -144,7 +144,7 @@ private struct StickerBrowser: View {
                         ForEach(sets, id: \.id) { s in
                             Button { withAnimation { proxy.scrollTo(s.id.rawValue, anchor: .top) } } label: {
                                 if let cover = s.covers.first {
-                                    StickerView(sticker: cover, maxSide: 30).frame(width: 34, height: 34)
+                                    StickerView(sticker: cover, maxSide: 30, animate: false).frame(width: 34, height: 34)
                                 } else {
                                     Text(String(s.title.prefix(1))).frame(width: 34, height: 34)
                                 }
@@ -198,7 +198,7 @@ private struct StickerBrowser: View {
         LazyVGrid(columns: columns, alignment: .leading, spacing: 6) {
             ForEach(list, id: \.id) { s in
                 Button { onPick(s) } label: {
-                    StickerView(sticker: s, maxSide: 58).frame(width: 62, height: 62)
+                    StickerView(sticker: s, maxSide: 58, animate: false).frame(width: 62, height: 62)
                 }
                 .buttonStyle(.plain)
                 .help(s.emoji)

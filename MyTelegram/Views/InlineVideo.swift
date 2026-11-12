@@ -6,6 +6,7 @@ import SwiftUI
 enum Autoplay {
     static let gifKey = "autoplay.gif"
     static let videoKey = "autoplay.video"
+    static let stickerKey = "autoplay.sticker"
     /// 影片超過這個大小就不自動下載播放（避免默默吃流量與硬碟）
     static let maxVideoBytes: Int64 = 15 * 1024 * 1024
 }

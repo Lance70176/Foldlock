@@ -9,6 +9,9 @@ packages:
   TDLibKit:
     url: https://github.com/Swiftgram/TDLibKit
     exactVersion: 1.5.2-tdlib-1.8.69-4c6377aa
+  Lottie:
+    url: https://github.com/airbnb/lottie-spm
+    exactVersion: 4.6.1
 
 targets:
   MyTelegram:
@@ -23,6 +26,7 @@ targets:
       Release: Config/App.xcconfig
     dependencies:
       - package: TDLibKit
+      - package: Lottie
     settings:
       base:
         PRODUCT_NAME: MyTG

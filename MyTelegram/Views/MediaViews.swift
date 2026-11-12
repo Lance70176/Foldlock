@@ -219,11 +219,31 @@ struct VideoThumbView: View {
     }
 }
 
-/// 貼圖：靜態 webp 直接顯示原圖；動態貼圖（tgs/webm）macOS 無法直接播，顯示它的縮圖；都沒有就顯示 emoji
+/// 貼圖：靜態 webp 直接顯示原圖；D2 動態貼圖（tgs → Lottie、webm → 自製 VP9 解碼）在看得到時播放，
+/// 下載完成前先顯示縮圖；都沒有就顯示 emoji
 struct StickerView: View {
     @EnvironmentObject private var telegram: TelegramService
     let sticker: Sticker
     var maxSide: CGFloat = 160
+    /// 貼圖面板裡的小縮圖不播（一次幾十張太耗資源）
+    var animate = true
+    @AppStorage(Autoplay.stickerKey) private var autoSticker = true
+    @State private var visible = false
+
+    private enum Animated { case tgs, webm }
+    private var animatedKind: Animated? {
+        switch sticker.format {
+        case .stickerFormatTgs: return .tgs
+        case .stickerFormatWebm: return .webm
+        default: return nil
+        }
+    }
+
+    /// 動態貼圖本體已下載、要播放 → 回傳路徑
+    private var animatedPath: String? {
+        guard animate, autoSticker, visible, animatedKind != nil else { return nil }
+        return telegram.localPath(for: sticker.sticker)
+    }
 
     private var size: CGSize {
         let w = CGFloat(max(sticker.width, 1)), h = CGFloat(max(sticker.height, 1))
@@ -240,7 +260,12 @@ struct StickerView: View {
 
     var body: some View {
         Group {
-            if let path = telegram.localPath(for: displayFile), let img = ImageCache.image(atPath: path) {
+            if let animatedPath {
+                switch animatedKind {
+                case .tgs?: LottieStickerView(path: animatedPath)
+                default: WebMStickerView(path: animatedPath)
+                }
+            } else if let path = telegram.localPath(for: displayFile), let img = ImageCache.image(atPath: path) {
                 Image(nsImage: img).resizable().scaledToFit()
             } else {
                 Text(sticker.emoji.isEmpty ? "🖼" : sticker.emoji)
@@ -249,7 +274,12 @@ struct StickerView: View {
             }
         }
         .frame(width: size.width, height: size.height)
-        .onAppear { telegram.download(displayFile, priority: 16) }
+        .onAppear {
+            visible = true
+            telegram.download(displayFile, priority: 16)
+            if animate && autoSticker && animatedKind != nil { telegram.download(sticker.sticker, priority: 12) }
+        }
+        .onDisappear { visible = false }
         .help(sticker.emoji)
     }
 }

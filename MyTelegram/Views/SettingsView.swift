@@ -97,6 +97,7 @@ private struct GeneralSettingsView: View {
     @AppStorage(ListDensity.key) private var density = ListDensity.standard
     @AppStorage(Autoplay.gifKey) private var autoGif = true
     @AppStorage(Autoplay.videoKey) private var autoVideo = true
+    @AppStorage(Autoplay.stickerKey) private var autoSticker = true
 
     var body: some View {
         Form {
@@ -141,6 +142,7 @@ private struct GeneralSettingsView: View {
             Section {
                 Toggle(L("自動播放 GIF"), isOn: $autoGif)
                 Toggle(L("自動播放影片"), isOn: $autoVideo)
+                Toggle(L("播放動態貼圖"), isOn: $autoSticker)
             } header: {
                 Text(L("自動播放"))
             } footer: {
