@@ -31,6 +31,36 @@ enum UIScale {
     static let range: ClosedRange<Double> = 0.85...1.4
 }
 
+/// C4 聊天列表密度：頭像大小、預覽行數、上下間距（再乘上介面大小）
+enum ListDensity: String, CaseIterable, Identifiable {
+    case compact, standard, comfortable
+    static let key = "list.density"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .compact: return L("緊湊")
+        case .standard: return L("標準")
+        case .comfortable: return L("寬鬆")
+        }
+    }
+
+    var avatar: CGFloat {
+        switch self { case .compact: return 32; case .standard: return 44; case .comfortable: return 54 }
+    }
+
+    var previewLines: Int { self == .comfortable ? 2 : 1 }
+
+    var padding: CGFloat {
+        switch self { case .compact: return 1; case .standard: return 4; case .comfortable: return 8 }
+    }
+
+    var lineSpacing: CGFloat {
+        switch self { case .compact: return 0; case .standard: return 2; case .comfortable: return 3 }
+    }
+}
+
 /// C1 外觀：跟隨系統／淺色／深色（整個 App 一起切換，含設定與聊天視窗）
 enum AppearanceMode: String, CaseIterable, Identifiable {
     case system, light, dark
@@ -64,6 +94,7 @@ private struct GeneralSettingsView: View {
     @AppStorage(ChatFontSize.key) private var fontSize = ChatFontSize.default
     @AppStorage(AppearanceMode.key) private var appearance = AppearanceMode.system
     @AppStorage(UIScale.key) private var uiScale = UIScale.default
+    @AppStorage(ListDensity.key) private var density = ListDensity.standard
 
     var body: some View {
         Form {
@@ -80,6 +111,18 @@ private struct GeneralSettingsView: View {
                 Text(L("介面大小"))
             } footer: {
                 Text(L("放大聊天列表、資料夾欄、名稱與時間等介面元素；訊息內文請用下方的「訊息文字大小」。"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
+            Section {
+                Picker(L("聊天列表密度"), selection: $density) {
+                    ForEach(ListDensity.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+            } header: {
+                Text(L("聊天列表密度"))
+            } footer: {
+                Text(L("緊湊：小頭像、列距較小；寬鬆：大頭像、預覽顯示兩行。"))
                     .font(.caption).foregroundStyle(.secondary)
             }
 

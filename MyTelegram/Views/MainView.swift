@@ -404,13 +404,15 @@ private struct FolderRail: View {
 private struct ArchiveRow: View {
     let count: Int
     let unread: Int
+    @AppStorage(UIScale.key) private var ui = UIScale.default
+    @AppStorage(ListDensity.key) private var density = ListDensity.standard
 
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "archivebox.fill")
-                .font(.system(size: 18))
+                .font(.system(size: 18 * density.avatar / 44 * ui))
                 .foregroundStyle(.white)
-                .frame(width: 44, height: 44)
+                .frame(width: density.avatar * ui, height: density.avatar * ui)
                 .background(Circle().fill(Color.gray.gradient))
             VStack(alignment: .leading, spacing: 2) {
                 Text(L("封存的聊天")).font(.headline)
@@ -425,7 +427,7 @@ private struct ArchiveRow: View {
             }
             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, density.padding * ui)
         .contentShape(Rectangle())
     }
 }
@@ -446,27 +448,30 @@ private struct ChatRow: View {
     /// A9：有草稿且不是目前開著的聊天
     let showDraft: Bool
     @AppStorage(UIScale.key) private var ui = UIScale.default
+    @AppStorage(ListDensity.key) private var density = ListDensity.standard
+
+    private var avatarSize: CGFloat { density.avatar * ui }
 
     var body: some View {
         HStack(spacing: 10) {
             Group {
                 if isSaved {
-                    SavedMessagesAvatar(size: 44 * ui)
+                    SavedMessagesAvatar(size: avatarSize)
                 } else {
                     Avatar(
                         title: chat.title, id: chat.id,
-                        photo: chat.photo?.small, minithumbnail: chat.photo?.minithumbnail, size: 44 * ui
+                        photo: chat.photo?.small, minithumbnail: chat.photo?.minithumbnail, size: avatarSize
                     )
                 }
             }
             .overlay(alignment: .bottomTrailing) {
                 if online {
                     Circle().fill(Color.green)
-                        .frame(width: 12 * ui, height: 12 * ui)
+                        .frame(width: max(9, avatarSize * 0.27), height: max(9, avatarSize * 0.27))
                         .overlay(Circle().strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 2))
                 }
             }
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: density.lineSpacing) {
                 HStack(spacing: 4) {
                     Text(isSaved ? L("儲存的訊息") : chat.title).font(.system(size: 13.5 * ui, weight: .semibold)).lineLimit(1)
                     if muted {
@@ -484,7 +489,7 @@ private struct ChatRow: View {
                             .font(.system(size: 11 * ui)).foregroundStyle(.secondary)
                     }
                 }
-                HStack(spacing: 4) {
+                HStack(alignment: density.previewLines > 1 ? .top : .center, spacing: 4) {
                     preview
                     Spacer()
                     if chat.unreadMentionCount > 0 {
@@ -503,7 +508,7 @@ private struct ChatRow: View {
                 }
             }
         }
-        .padding(.vertical, 4 * ui)
+        .padding(.vertical, density.padding * ui)
     }
 
     /// 預覽：正在輸入 > 草稿 > 最後一則訊息
@@ -513,10 +518,11 @@ private struct ChatRow: View {
             Text(typing).font(.system(size: 12.5 * ui)).foregroundStyle(.tint).lineLimit(1)
         } else if showDraft {
             (Text(L("草稿：")).foregroundStyle(.red) + Text(chat.draftText).foregroundStyle(.secondary))
-                .font(.system(size: 12.5 * ui)).lineLimit(1)
+                .font(.system(size: 12.5 * ui)).lineLimit(density.previewLines)
         } else {
             Text(chat.lastMessage?.content.previewText ?? "")
-                .font(.system(size: 12.5 * ui)).foregroundStyle(.secondary).lineLimit(1)
+                .font(.system(size: 12.5 * ui)).foregroundStyle(.secondary).lineLimit(density.previewLines)
+                .multilineTextAlignment(.leading)
         }
     }
 
