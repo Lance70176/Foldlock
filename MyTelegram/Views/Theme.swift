@@ -108,4 +108,11 @@ enum AccentTheme: String, CaseIterable, Identifiable {
 /// T2：淺色模式用純白底（官方 App 的樣子）；深色模式用系統的文字背景色
 extension Color {
     static var chatSurface: Color { Color(nsColor: .textBackgroundColor) }
+
+    /// 左側欄（資料夾欄＋聊天列表）的底色：跟白色對話區做出區隔
+    static let sidebarSurface = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(white: 0.12, alpha: 1)
+            : NSColor(red: 0.945, green: 0.945, blue: 0.955, alpha: 1)
+    })
 }

@@ -1349,7 +1349,7 @@ private struct Bubble: View {
             }
             .padding(.vertical, 4).padding(.leading, 6).padding(.trailing, 10)
             .frame(maxWidth: flat ? 600 : 300, alignment: .leading)
-            .fixedSize(horizontal: !flat, vertical: false)
+            .fixedSize(horizontal: !flat, vertical: true)
             .background(
                 RoundedRectangle(cornerRadius: 6)
                     .fill(onAccent ? Color.white.opacity(0.18) : color.opacity(0.1))

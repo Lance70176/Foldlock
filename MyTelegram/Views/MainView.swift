@@ -60,6 +60,11 @@ struct MainView: View {
                 }
                 chatList
             }
+            // 左右分界：側欄淡灰底＋右側一條分隔線
+            .background(Color.sidebarSurface)
+            .overlay(alignment: .trailing) {
+                Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 1)
+            }
             .navigationSplitViewColumnWidth(min: 340, ideal: 390 * ui)
             .toolbar {
                 ToolbarItem {
@@ -364,7 +369,7 @@ struct MainView: View {
         }
         // T2：淺色模式純白底
         .scrollContentBackground(.hidden)
-        .background(Color.chatSurface)
+        .background(Color.sidebarSurface)
         .overlay {
             if visibleChats.isEmpty, search.isEmpty, list != .main {
                 Text(list == .archive ? L("沒有封存的聊天") : L("這個資料夾沒有聊天"))
@@ -592,7 +597,7 @@ private struct ChatRow: View {
                 if online {
                     Circle().fill(Color.green)
                         .frame(width: max(9, avatarSize * 0.27), height: max(9, avatarSize * 0.27))
-                        .overlay(Circle().strokeBorder(selected ? AccentTheme.current.color : Color.chatSurface, lineWidth: 2))
+                        .overlay(Circle().strokeBorder(selected ? AccentTheme.current.color : Color.sidebarSurface, lineWidth: 2))
                 }
             }
             VStack(alignment: .leading, spacing: density.lineSpacing) {
