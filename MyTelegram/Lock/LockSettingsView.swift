@@ -79,7 +79,7 @@ struct LockSettingsView: View {
             } header: {
                 Text(L("攝影機偵測"))
             } footer: {
-                Text(L("在本機用 Apple Vision 計算畫面中的人數，影像不存檔、不上傳。平常每秒分析 1 次，發現多人時加速確認，連續 1.5 秒都是兩人以上才鎖定。偵測期間攝影機綠燈會亮著；上鎖後會關閉攝影機。"))
+                Text(L("在本機用 Apple Vision 計算畫面中的人數，影像不存檔、不上傳。平常每 5 秒分析 1 次，發現多人時加速確認，連續 1.5 秒都是兩人以上才鎖定。偵測期間攝影機綠燈會亮著；上鎖後會關閉攝影機。"))
                     .font(.caption).foregroundStyle(.secondary)
             }
             .disabled(!lock.isEnabled)

@@ -10,8 +10,8 @@ final class CameraGuard: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
     var faceThreshold = 2
     /// 需要連續看到多久才觸發，避免一閃而過的誤判
     var requiredDuration: TimeInterval = 1.5
-    /// 自適應取樣：平常每 1 秒分析一次；疑似有多人時加速到每 0.25 秒確認
-    var idleInterval: TimeInterval = 1.0
+    /// 自適應取樣：平常每 5 秒分析一次（省資源）；疑似有多人時加速到每 0.25 秒確認
+    var idleInterval: TimeInterval = 5.0
     var confirmInterval: TimeInterval = 0.25
     /// 加強模式：同時偵測上半身，抓得到側臉或背對鏡頭的人
     var detectBodies = true
