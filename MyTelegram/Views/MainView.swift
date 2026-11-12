@@ -3,6 +3,8 @@ import TDLibKit
 
 struct MainView: View {
     @EnvironmentObject private var telegram: TelegramService
+    @EnvironmentObject private var accounts: AccountManager
+    @State private var confirmLogout = false
     @State private var selection: Int64?
     @AppStorage(UIScale.key) private var ui = UIScale.default
     @State private var search = ""
@@ -34,6 +36,15 @@ struct MainView: View {
 
     private var archivedCount: Int { telegram.sortedChats(in: .archive).count }
 
+    private func consumePendingOpen() {
+        guard let id = telegram.pendingOpenChat else { return }
+        telegram.pendingOpenChat = nil
+        // 列表可能還在載入：交給既有的 openChat 流程（會切到正確的列表）
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: .openChat, object: nil, userInfo: ["chatId": id])
+        }
+    }
+
     var body: some View {
         NavigationSplitView {
             HStack(spacing: 0) {
@@ -51,16 +62,37 @@ struct MainView: View {
             .navigationSplitViewColumnWidth(min: 340, ideal: 390 * ui)
             .toolbar {
                 ToolbarItem {
+                    // D3：帳號切換（每個帳號後面顯示未讀數）
                     Menu {
-                        if let me = telegram.me {
-                            Text("\(me.firstName) \(me.lastName)")
+                        Section(L("帳號")) {
+                            ForEach(accounts.records) { r in
+                                Button {
+                                    accounts.activate(r.id)
+                                } label: {
+                                    let n = accounts.unread(r.id)
+                                    let title = accounts.displayName(r.id) + (n > 0 ? "  (\(n))" : "")
+                                    if r.id == accounts.activeId {
+                                        Label(title, systemImage: "checkmark")
+                                    } else {
+                                        Text(title)
+                                    }
+                                }
+                            }
                         }
-                        Button(L("登出此裝置"), role: .destructive) {
-                            Task { await telegram.logOut() }
-                        }
+                        Button(L("新增帳號…")) { accounts.addAccount() }
+                            .disabled(accounts.addingId != nil || accounts.records.count >= AccountManager.maxAccounts)
+                        Divider()
+                        Button(L("登出此帳號…"), role: .destructive) { confirmLogout = true }
                     } label: {
                         Image(systemName: "person.crop.circle")
+                            .overlay(alignment: .topTrailing) {
+                                // 其他帳號有未讀：小紅點
+                                if accounts.records.contains(where: { $0.id != accounts.activeId && accounts.unread($0.id) > 0 }) {
+                                    Circle().fill(Color.red).frame(width: 7, height: 7).offset(x: 3, y: -2)
+                                }
+                            }
                     }
+                    .help(L("帳號"))
                 }
             }
         } detail: {
@@ -84,6 +116,16 @@ struct MainView: View {
         }
         .onChange(of: list) { _, new in
             Task { await telegram.loadAllChats(in: new) }
+        }
+        // D3：點別的帳號的通知 → 切帳號後在這裡打開聊天
+        .onAppear { consumePendingOpen() }
+        .onChange(of: telegram.pendingOpenChat) { _, _ in consumePendingOpen() }
+        .confirmationDialog(L("登出「%@」？", accounts.displayName(accounts.activeId)),
+                            isPresented: $confirmLogout, titleVisibility: .visible) {
+            Button(L("登出"), role: .destructive) { Task { await telegram.logOut() } }
+            Button(L("取消"), role: .cancel) {}
+        } message: {
+            Text(L("只會登出這台 Mac 上的這個帳號，並刪除它的本機資料；手機和其他裝置不受影響。"))
         }
         .onChange(of: search) { _, q in runGlobalSearch(q) }
         .sheet(item: $editingFolder) { target in
@@ -145,7 +187,7 @@ struct MainView: View {
         let unread = chat.unreadCount > 0 || chat.isMarkedAsUnread
         let archived = chat.positions[.archive] != nil
 
-        Button { openWindow(value: chat.id) } label: {
+        Button { openWindow(value: ChatWindowTarget(account: telegram.accountId, chatId: chat.id)) } label: {
             Label(L("在新視窗中開啟"), systemImage: "macwindow.badge.plus")
         }
         Button { Task { await telegram.setChatPinned(chat.id, in: currentList, pinned: !pinned) } } label: {

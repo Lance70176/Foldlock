@@ -22,8 +22,9 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         for n in u.addedNotifications {
             guard case .notificationTypeNewMessage(let nm) = n.type else { continue }
             let m = nm.message
-            // 正在看這個聊天就不跳通知
-            if NSApp.isActive, service.activeChatId == u.chatId { continue }
+            // 正在看這個聊天就不跳通知（必須是目前顯示的帳號）
+            let accounts = AccountManager.shared
+            if NSApp.isActive, accounts.activeId == service.accountId, service.activeChatId == u.chatId { continue }
 
             let content = UNMutableNotificationContent()
             let hide = service.shouldHideNotificationContent()
@@ -41,10 +42,15 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
                     if sender != chatTitle { content.subtitle = sender }
                 }
                 content.body = nm.showPreview ? m.content.previewText : L("新訊息")
+                // D3：多帳號時註明是哪個帳號收到的
+                if accounts.hasMultiple {
+                    let acct = "→ " + accounts.displayName(service.accountId)
+                    content.subtitle = content.subtitle.isEmpty ? acct : content.subtitle + "  " + acct
+                }
             }
             content.sound = n.isSilent ? nil : .default
             content.threadIdentifier = "\(u.chatId)"
-            content.userInfo = ["chatId": u.chatId]
+            content.userInfo = ["chatId": u.chatId, "account": service.accountId]
             center.add(UNNotificationRequest(identifier: Self.identifier(n.id), content: content, trigger: nil))
         }
     }
@@ -70,11 +76,16 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        let chatId = response.notification.request.content.userInfo["chatId"] as? Int64
+        let info = response.notification.request.content.userInfo
+        let chatId = info["chatId"] as? Int64
+        let account = info["account"] as? String
         DispatchQueue.main.async {
             NSApp.activate(ignoringOtherApps: true)
             if let chatId {
-                NotificationCenter.default.post(name: .openChat, object: nil, userInfo: ["chatId": chatId])
+                // 切到收到通知的帳號，主畫面出現後打開聊天
+                MainActor.assumeIsolated {
+                    AccountManager.shared.openFromNotification(account: account, chatId: chatId)
+                }
             }
             completionHandler()
         }

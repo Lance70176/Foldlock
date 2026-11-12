@@ -88,8 +88,9 @@ enum OutgoingStatus {
     case pending, failed, sent, read
 }
 
-/// 包裝 TDLib：一個 App 只有一個 TDLibClientManager / 一個 client。
-/// 這個 client 用的是「MyTelegram 自己的資料夾」→ 會產生一個全新的獨立授權（session），
+/// 包裝 TDLib：一個帳號一個 TelegramService／一個 client（D3 多帳號由 AccountManager 管理，
+/// 所有 client 共用同一個 TDLibClientManager）。
+/// 每個 client 用「MyTelegram 自己的資料夾」→ 全新的獨立授權（session），
 /// 不會跟 MyGhost 或其他裝置的 session 共用，所以不會互搶訊息。
 @MainActor
 final class TelegramService: ObservableObject {
@@ -129,6 +130,21 @@ final class TelegramService: ObservableObject {
 
     private let manager: TDLibClientManager
     private(set) var client: TDLibClient!
+
+    // D3 多帳號
+    let accountId: String
+    /// 這個帳號的資料夾（裡面有 tdlib/、files/）
+    private let dataDir: URL
+    /// 登入完成（帶自己的 User）
+    var onReady: ((User?) -> Void)?
+    /// 登出完成後要不要重建 client 回登入頁（只剩一個帳號時要；多帳號時改由 AccountManager 移除）
+    var shouldRecreateAfterLogout: () -> Bool = { true }
+    /// client 已關閉且不重建
+    var onClosed: (() -> Void)?
+    /// 被取消新增：關閉後一律不重建
+    private var discarded = false
+    /// 點通知切帳號後要打開的聊天（主畫面出現時處理）
+    @Published var pendingOpenChat: Int64?
     private var loadingLists = Set<ChatListKey>()
 
     /// 已下載完成的檔案：TDLib file id → 本機路徑（頭像、圖片）
@@ -152,8 +168,10 @@ final class TelegramService: ObservableObject {
             .map(\.0)
     }
 
-    init() {
-        manager = TDLibClientManager()
+    init(manager: TDLibClientManager, dataDir: URL, accountId: String) {
+        self.manager = manager
+        self.dataDir = dataDir
+        self.accountId = accountId
         makeClient()
     }
 
@@ -184,8 +202,10 @@ final class TelegramService: ObservableObject {
         me = nil
     }
 
-    func shutdown() {
-        manager.closeClients()
+    /// 取消新增帳號：關閉 client（TDLib 關閉完成後 AccountManager 才刪資料夾）
+    func closeClient() {
+        discarded = true
+        Task { _ = try? await client.close() }
     }
 
     // MARK: - Updates
@@ -279,7 +299,7 @@ final class TelegramService: ObservableObject {
         case .updateUnreadMessageCount(let u):
             if case .chatListMain = u.chatList {
                 dockUnread = u.unreadUnmutedCount
-                NotificationManager.shared.updateDockBadge(u.unreadUnmutedCount)
+                AccountManager.shared.refreshBadge() // Dock 顯示所有帳號加總
             }
 
         case .updateUser(let u):
@@ -396,10 +416,14 @@ final class TelegramService: ObservableObject {
         case .authorizationStateClosing:
             authStep = .closed
         case .authorizationStateClosed:
-            // 登出完成（本機資料已被 TDLib 刪除）→ 開新 client，回到登入畫面
+            // 登出完成（本機資料已被 TDLib 刪除）
             authStep = .closed
             resetState()
-            makeClient()
+            if !discarded && shouldRecreateAfterLogout() {
+                makeClient() // 唯一的帳號 → 開新 client，回到登入頁
+            } else {
+                onClosed?() // 多帳號 → 交給 AccountManager 移除這個帳號
+            }
         case .authorizationStateWaitRegistration:
             authStep = .unsupported(L("此手機號碼尚未註冊 Telegram，請先用官方 App 註冊。"))
         case .authorizationStateWaitOtherDeviceConfirmation:
@@ -430,10 +454,9 @@ final class TelegramService: ObservableObject {
         let apiHash = keys.apiHash
 
         // MyTelegram 自己的資料夾 = 自己的 session。千萬不要指到其他程式的 session 檔。
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("MyTelegram", isDirectory: true) // 改名 MyTG 後保留舊資料夾名，已登入的 session 才不會遺失
-        let db = base.appendingPathComponent("tdlib", isDirectory: true)
-        let files = base.appendingPathComponent("files", isDirectory: true)
+        // 第一個帳號沿用舊位置（Application Support/MyTelegram），其他帳號在 accounts/<id>/
+        let db = dataDir.appendingPathComponent("tdlib", isDirectory: true)
+        let files = dataDir.appendingPathComponent("files", isDirectory: true)
         try? FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
 
         let os = ProcessInfo.processInfo.operatingSystemVersion
@@ -465,6 +488,7 @@ final class TelegramService: ObservableObject {
 
     private func onReady() async {
         me = try? await client.getMe()
+        onReady?(me)
         await enableNotifications()
         await loadAllChats(in: .main)
         // 封存列表也載一次，「封存的聊天」入口才知道有沒有東西、未讀幾個
@@ -513,7 +537,8 @@ final class TelegramService: ObservableObject {
     /// TDLib 會在登出時刪除本機資料庫（訊息快取、檔案）。
     func logOut() async {
         resetState() // 先清掉畫面上的資料，不用等伺服器回應
-        ChatBackgroundStyle.removeCustomImage()
+        // 最後一個帳號登出才清掉自訂背景（多帳號時其他帳號還在用）
+        if AccountManager.shared.records.count <= 1 { ChatBackgroundStyle.removeCustomImage() }
         do {
             try await client.logOut()
         } catch { report(error) }

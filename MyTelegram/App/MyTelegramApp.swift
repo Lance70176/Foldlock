@@ -3,7 +3,8 @@ import UserNotifications
 
 @main
 struct MyTelegramApp: App {
-    @StateObject private var telegram = TelegramService()
+    /// D3：所有帳號；畫面綁定目前帳號（accounts.active）
+    @StateObject private var accounts = AccountManager.shared
     @StateObject private var lock = AppLockManager()
     @StateObject private var language = LanguageManager.shared
     @AppStorage(ChatFontSize.key) private var fontSize = ChatFontSize.default
@@ -21,21 +22,21 @@ struct MyTelegramApp: App {
                     LockScreen()
                 }
             }
-            .environmentObject(telegram)
+            .environmentObject(accounts.active)
+            .environmentObject(accounts)
             .environmentObject(lock)
             .environmentObject(language)
-            // 換語言 → 整個畫面重建，所有 L() 文字與日期格式立即換掉
+            // 換語言或切換帳號 → 整個畫面重建（L() 文字、日期格式、聊天列表都換掉）
             .environment(\.locale, language.resolved.locale)
-            .id(language.resolved)
+            .id("\(language.resolved)|\(accounts.activeId)")
             .frame(minWidth: 820, minHeight: 520)
             // 上鎖時停止播放語音
             .onChange(of: lock.isLocked) { _, locked in if locked { VoicePlayer.shared.stop() } }
             .onAppear {
-                appDelegate.telegram = telegram
-                // 輸入自動登出密碼 → 登出 Telegram（並刪除本機資料）
-                lock.onDuress = { await telegram.logOut() }
+                // 輸入自動登出密碼 → 所有帳號一起登出（並刪除本機資料）
+                lock.onDuress = { await accounts.logOutAll() }
                 // App 鎖鎖定中，通知不顯示是誰、說了什麼
-                telegram.shouldHideNotificationContent = { lock.isLocked }
+                accounts.hideNotificationContent = { lock.isLocked }
             }
         }
         .windowToolbarStyle(.unified)
@@ -44,6 +45,25 @@ struct MyTelegramApp: App {
                 Button(L("立即鎖定")) { lock.lockNow() }
                     .keyboardShortcut("l", modifiers: .command)
                     .disabled(!lock.isEnabled || lock.isLocked)
+            }
+            // D3：帳號選單（⌃1～⌃5 切換）
+            CommandMenu(L("帳號")) {
+                ForEach(Array(accounts.records.enumerated()), id: \.element.id) { i, r in
+                    Button {
+                        accounts.activate(r.id)
+                    } label: {
+                        if r.id == accounts.activeId {
+                            Label(accounts.displayName(r.id), systemImage: "checkmark")
+                        } else {
+                            Text(accounts.displayName(r.id))
+                        }
+                    }
+                    .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .control)
+                    .disabled(lock.isLocked || accounts.addingId != nil)
+                }
+                Divider()
+                Button(L("新增帳號…")) { accounts.addAccount() }
+                    .disabled(lock.isLocked || accounts.addingId != nil || accounts.records.count >= AccountManager.maxAccounts)
             }
             // 顯示選單：訊息文字大小
             CommandGroup(before: .toolbar) {
@@ -60,18 +80,22 @@ struct MyTelegramApp: App {
             }
         }
 
-        // B1「在新視窗中開啟」：單一聊天的獨立視窗（同樣受 App 鎖保護）
-        WindowGroup(L("聊天"), for: Int64.self) { $chatId in
+        // B1「在新視窗中開啟」：單一聊天的獨立視窗（同樣受 App 鎖保護）；記得是哪個帳號的聊天
+        WindowGroup(L("聊天"), for: ChatWindowTarget.self) { $target in
             ZStack {
-                if let id = chatId {
-                    ChatWindow(chatId: id)
+                if let target, let service = accounts.services[target.account] {
+                    ChatWindow(chatId: target.chatId)
+                        .environmentObject(service)
                         .opacity(lock.isLocked ? 0 : 1)
                         .allowsHitTesting(!lock.isLocked)
                         .accessibilityHidden(lock.isLocked)
+                } else {
+                    Text(L("這個帳號已經登出。")).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 if lock.isLocked { LockScreen() }
             }
-            .environmentObject(telegram)
+            .environmentObject(accounts)
             .environmentObject(lock)
             .environmentObject(language)
             .environment(\.locale, language.resolved.locale)
@@ -88,6 +112,12 @@ struct MyTelegramApp: App {
                 .id(language.resolved)
         }
     }
+}
+
+/// 獨立聊天視窗要開哪個帳號的哪個聊天
+struct ChatWindowTarget: Codable, Hashable {
+    let account: String
+    let chatId: Int64
 }
 
 /// 獨立聊天視窗的內容
@@ -107,7 +137,6 @@ private struct ChatWindow: View {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    weak var telegram: TelegramService?
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
@@ -121,6 +150,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 結束前讓 TDLib 正常關閉資料庫，避免下次啟動資料庫損壞
     @MainActor
     func applicationWillTerminate(_ notification: Notification) {
-        telegram?.shutdown()
+        AccountManager.shared.shutdown()
     }
 }

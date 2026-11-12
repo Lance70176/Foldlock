@@ -2,8 +2,26 @@ import SwiftUI
 
 struct RootView: View {
     @EnvironmentObject private var telegram: TelegramService
+    @EnvironmentObject private var accounts: AccountManager
 
     var body: some View {
+        content
+            // D3：新增帳號（或某個帳號需要重新登入）時，可以取消並回到其他帳號
+            .overlay(alignment: .topLeading) {
+                if telegram.authStep != .ready, accounts.hasMultiple {
+                    Button {
+                        accounts.discardActive()
+                    } label: {
+                        Label(accounts.addingId == accounts.activeId ? L("取消新增帳號") : L("移除此帳號"),
+                              systemImage: "chevron.left")
+                    }
+                    .buttonStyle(.bordered)
+                    .padding(16)
+                }
+            }
+    }
+
+    private var content: some View {
         Group {
             switch telegram.authStep {
             case .ready:
