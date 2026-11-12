@@ -513,6 +513,7 @@ final class TelegramService: ObservableObject {
     /// TDLib 會在登出時刪除本機資料庫（訊息快取、檔案）。
     func logOut() async {
         resetState() // 先清掉畫面上的資料，不用等伺服器回應
+        ChatBackgroundStyle.removeCustomImage()
         do {
             try await client.logOut()
         } catch { report(error) }

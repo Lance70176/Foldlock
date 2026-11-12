@@ -41,6 +41,7 @@ struct ChatView: View {
     /// 個人資料頁顯示的使用者
     @State private var profileUser: ProfileTarget?
     @State private var showGroupInfo = false
+    @AppStorage(ChatBackgroundStyle.key) private var bgStyle = ChatBackgroundStyle.none
 
     struct ProfileTarget: Identifiable { let id: Int64 }
 
@@ -298,6 +299,8 @@ struct ChatView: View {
             } action: { _, near in
                 atBottom = near
             }
+            .background { ChatBackgroundView() }
+            .environment(\.chatHasBackground, bgStyle != .none)
             .overlay(alignment: .bottomTrailing) {
                 if !atBottom { jumpToLatest(proxy) }
             }
@@ -786,6 +789,7 @@ struct ChatView: View {
 private struct DateSeparator: View {
     let date: Foundation.Date
     @AppStorage(UIScale.key) private var ui = UIScale.default
+    @Environment(\.chatHasBackground) private var hasBackground
 
     var body: some View {
         Group {
@@ -800,9 +804,9 @@ private struct DateSeparator: View {
             }
         }
         .font(.system(size: 11 * ui, weight: .semibold))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(hasBackground ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
         .padding(.horizontal, 10).padding(.vertical, 3)
-        .background(Capsule().fill(.quaternary))
+        .background(Capsule().fill(hasBackground ? AnyShapeStyle(.black.opacity(0.3)) : AnyShapeStyle(.quaternary)))
         .frame(maxWidth: .infinity)
         .padding(.vertical, 4)
     }
@@ -810,10 +814,14 @@ private struct DateSeparator: View {
 
 /// 「未讀訊息」分隔線
 private struct UnreadSeparator: View {
+    @Environment(\.chatHasBackground) private var hasBackground
+
     var body: some View {
         HStack(spacing: 10) {
             Rectangle().fill(Color.accentColor.opacity(0.4)).frame(height: 1)
             Text(L("未讀訊息")).font(.caption.bold()).foregroundStyle(.tint)
+                .padding(.horizontal, hasBackground ? 8 : 0).padding(.vertical, hasBackground ? 2 : 0)
+                .background { if hasBackground { Capsule().fill(.regularMaterial) } }
             Rectangle().fill(Color.accentColor.opacity(0.4)).frame(height: 1)
         }
         .padding(.vertical, 6)
@@ -1131,13 +1139,21 @@ struct ReplyInfo {
 
 private struct BubbleBackground: ViewModifier {
     let outgoing: Bool
+    @Environment(\.chatHasBackground) private var hasBackground
+    @Environment(\.colorScheme) private var scheme
+
+    private var incomingFill: AnyShapeStyle {
+        // C2：鋪了背景時，半透明灰底會看不清楚 → 改用不透明白（深色模式用深灰）
+        guard hasBackground else { return AnyShapeStyle(.quaternary) }
+        return AnyShapeStyle(scheme == .dark ? Color(white: 0.17) : Color.white)
+    }
 
     func body(content: Content) -> some View {
         content
             .foregroundStyle(outgoing ? .white : .primary)
             .background(
                 RoundedRectangle(cornerRadius: 14)
-                    .fill(outgoing ? AnyShapeStyle(.tint) : AnyShapeStyle(.quaternary))
+                    .fill(outgoing ? AnyShapeStyle(.tint) : incomingFill)
             )
     }
 }

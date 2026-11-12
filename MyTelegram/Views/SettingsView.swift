@@ -94,6 +94,12 @@ private struct GeneralSettingsView: View {
             }
 
             Section {
+                ChatBackgroundPicker()
+            } header: {
+                Text(L("聊天背景"))
+            }
+
+            Section {
                 Picker(L("介面語言"), selection: $language.choice) {
                     ForEach(AppLanguage.allCases) { Text($0.menuName).tag($0) }
                 }
