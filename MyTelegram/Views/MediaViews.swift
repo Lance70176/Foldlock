@@ -50,7 +50,6 @@ struct Avatar: View {
     var minithumbnail: Minithumbnail? = nil
     var size: CGFloat = 40
 
-    private static let palette: [Color] = [.red, .orange, .green, .teal, .blue, .indigo, .purple, .pink]
 
     var body: some View {
         Group {
@@ -59,11 +58,13 @@ struct Avatar: View {
             } else if let img = ImageCache.image(minithumbnail: minithumbnail) {
                 Image(nsImage: img).resizable().scaledToFill().blur(radius: 2)
             } else {
+                // L6／M3：跟官方一樣用 Telegram 指定的顏色；首字母去掉括號符號、英文取兩個字母
+                let initials = PeerColor.initials(title)
                 Circle()
-                    .fill(Self.palette[Int(UInt64(bitPattern: id) % UInt64(Self.palette.count))].gradient)
+                    .fill(PeerColor.avatarGradient(telegram.peerColorIndex(id: id)))
                     .overlay(
-                        Text(String(title.first ?? "?"))
-                            .font(.system(size: size * 0.42, weight: .semibold))
+                        Text(initials)
+                            .font(.system(size: size * (initials.count > 1 ? 0.36 : 0.42), weight: .semibold))
                             .foregroundStyle(.white)
                     )
             }
@@ -299,21 +300,32 @@ struct PhotoView: View {
         return sorted.first { max($0.width, $0.height) >= 640 } ?? sorted.last
     }
 
-    /// 依原圖比例縮進 maxWidth × maxHeight
-    private var displaySize: CGSize {
-        let w = CGFloat(size?.width ?? photo.minithumbnail?.width ?? 4)
-        let h = CGFloat(size?.height ?? photo.minithumbnail?.height ?? 3)
+    /// 依原圖比例縮進 maxWidth × maxHeight（泡泡模式用來讓說明文字寬度對齊照片，P3）
+    static func displaySize(of photo: Photo, maxWidth: CGFloat, maxHeight: CGFloat, actual: CGSize? = nil) -> CGSize {
+        let largest = photo.sizes.max { $0.width * $0.height < $1.width * $1.height }
+        var w = CGFloat(largest?.width ?? photo.minithumbnail?.width ?? 4)
+        var h = CGFloat(largest?.height ?? photo.minithumbnail?.height ?? 3)
+        // 已載入的圖片比例最準（P2：避免用錯尺寸資訊造成裁切）
+        if let a = actual, a.width > 0, a.height > 0 { h = w * a.height / a.width }
         guard w > 0, h > 0 else { return CGSize(width: maxWidth, height: maxWidth * 0.75) }
         let scale = min(maxWidth / w, maxHeight / h, 1) // 等比縮小，不放大小圖
-        return CGSize(width: max(80, (w * scale).rounded()), height: max(60, (h * scale).rounded()))
+        w = max(80, (w * scale).rounded()); h = max(60, (h * scale).rounded())
+        return CGSize(width: w, height: h)
+    }
+
+    private func displaySize(actual: CGSize?) -> CGSize {
+        Self.displaySize(of: photo, maxWidth: maxWidth, maxHeight: maxHeight, actual: actual)
     }
 
     private var path: String? { telegram.localPath(for: size?.photo) }
 
     var body: some View {
+        let img = path.flatMap { ImageCache.image(atPath: $0) }
+        let box = displaySize(actual: img?.size)
         ZStack {
-            if let path, let img = ImageCache.image(atPath: path) {
-                Image(nsImage: img).resizable().scaledToFill()
+            if let img {
+                // P2：完整顯示，不裁切
+                Image(nsImage: img).resizable().interpolation(.high).scaledToFit()
             } else {
                 if let thumb = ImageCache.image(minithumbnail: photo.minithumbnail) {
                     Image(nsImage: thumb).resizable().scaledToFill().blur(radius: 8)
@@ -323,7 +335,7 @@ struct PhotoView: View {
                 ProgressView().controlSize(.small)
             }
         }
-        .frame(width: displaySize.width, height: displaySize.height)
+        .frame(width: box.width, height: box.height)
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .contentShape(Rectangle())
         .onTapGesture {

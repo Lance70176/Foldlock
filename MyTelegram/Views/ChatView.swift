@@ -42,6 +42,7 @@ struct ChatView: View {
     @State private var profileUser: ProfileTarget?
     @State private var showGroupInfo = false
     @State private var showKey = false
+    @AppStorage(MessageLayoutStyle.key) private var layout = MessageLayoutStyle.flat
     @AppStorage(ChatBackgroundStyle.key) private var bgStyle = ChatBackgroundStyle.none
 
     struct ProfileTarget: Identifiable { let id: Int64 }
@@ -51,6 +52,15 @@ struct ChatView: View {
         if case .chatTypePrivate(let p)? = chat.type, !telegram.isSavedMessages(chat.id) { return p.userId }
         if case .chatTypeSecret(let s)? = chat.type { return s.userId }
         return nil
+    }
+
+    /// H3：聊天資訊（私聊 → 個人資料；群組／頻道 → 群組資訊面板）
+    private func openInfo() {
+        if let uid = peerUserId {
+            profileUser = ProfileTarget(id: uid)
+        } else if telegram.isGroupOrChannel(chat) {
+            showGroupInfo = true
+        }
     }
 
     /// D4：秘密聊天狀態（不是秘密聊天為 nil）
@@ -127,13 +137,28 @@ struct ChatView: View {
         let quote = r.quote?.text.text ?? ""
         let text = !quote.isEmpty ? quote
             : target?.content.previewText ?? r.content?.previewText ?? "…"
-        return ReplyInfo(messageId: r.messageId, name: target.map(displayName) ?? "…", text: text)
+        var thumb: Minithumbnail?
+        switch target?.content ?? r.content {
+        case .messagePhoto(let p)?: thumb = p.photo.minithumbnail
+        case .messageVideo(let v)?: thumb = v.video.minithumbnail
+        case .messageAnimation(let a)?: thumb = a.animation.minithumbnail
+        default: thumb = nil
+        }
+        return ReplyInfo(messageId: r.messageId, name: target.map(displayName) ?? "…", text: text,
+                         colorIndex: target.map { telegram.peerColorIndex(of: $0) } ?? 5, thumb: thumb)
+    }
+
+    /// 這則是不是一串的開頭：換人、跨日、未讀線、相隔超過 5 分鐘都算新的一串
+    private func isFirstOfRun(_ i: Int) -> Bool {
+        guard i > 0 else { return true }
+        let m = items[i], prev = items[i - 1]
+        if needsDateHeader(i) || m.id == firstUnreadId { return true }
+        if telegram.senderKey(of: prev) != telegram.senderKey(of: m) { return true }
+        return m.date - prev.date > 300
     }
 
     private func isLastOfRun(_ i: Int) -> Bool {
-        guard i + 1 < items.count else { return true }
-        let m = items[i], next = items[i + 1]
-        return next.isOutgoing != m.isOutgoing || telegram.senderKey(of: next) != telegram.senderKey(of: m)
+        i + 1 >= items.count || isFirstOfRun(i + 1)
     }
 
     /// 跟上一則不同天 → 顯示日期分隔線
@@ -163,8 +188,8 @@ struct ChatView: View {
         .overlay {
             if dropTargeted {
                 RoundedRectangle(cornerRadius: 12)
-                    .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 3, dash: [8]))
-                    .background(Color.accentColor.opacity(0.08))
+                    .strokeBorder(AccentTheme.current.color, style: StrokeStyle(lineWidth: 3, dash: [8]))
+                    .background(AccentTheme.current.color.opacity(0.08))
                     .overlay(Label(L("放開以加入附件"), systemImage: "paperclip").font(.title3.bold()))
                     .padding(8)
                     .allowsHitTesting(false)
@@ -189,9 +214,35 @@ struct ChatView: View {
             }
             return .handled
         })
+        // 視窗標題仍設定（視窗選單、Mission Control 會用到），畫面上改用自訂標題列（H1）
         .navigationTitle(telegram.isSavedMessages(chat.id) ? L("儲存的訊息") : chat.title)
-        .navigationSubtitle(telegram.subtitle(chatId: chat.id))
+        .toolbar(removing: .title)
         .toolbar {
+            // H1／H2：頭像＋名稱＋「8 位成員，2 人在線上」；點一下開聊天資訊（H3）
+            ToolbarItem(placement: .navigation) {
+                Button(action: openInfo) {
+                    HStack(spacing: 10) {
+                        if telegram.isSavedMessages(chat.id) {
+                            SavedMessagesAvatar(size: 30)
+                        } else {
+                            Avatar(title: chat.title, id: chat.id, photo: chat.photo?.small,
+                                   minithumbnail: chat.photo?.minithumbnail, size: 30)
+                        }
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(telegram.isSavedMessages(chat.id) ? L("儲存的訊息") : chat.title)
+                                .font(.system(size: 13.5, weight: .semibold)).lineLimit(1)
+                                .foregroundStyle(isSecretChat ? AnyShapeStyle(Color.green) : AnyShapeStyle(.primary))
+                            let sub = telegram.subtitle(chatId: chat.id)
+                            if !sub.isEmpty {
+                                Text(sub).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(L("查看資訊"))
+            }
             if isSecretChat {
                 // D4：自毀計時、加密金鑰
                 ToolbarItem(placement: .primaryAction) {
@@ -218,21 +269,29 @@ struct ChatView: View {
                         .disabled(secret == nil || secret?.keyHash.isEmpty == true)
                 }
             }
-            if let uid = peerUserId {
-                ToolbarItem(placement: .primaryAction) {
-                    Button { profileUser = ProfileTarget(id: uid) } label: {
-                        Image(systemName: "info.circle")
+            // H3：搜尋＋更多（取代原本的 ⓘ；資訊改成點標題列或「更多」裡的「查看資訊」）
+            ToolbarItem(placement: .primaryAction) {
+                Button { toggleSearch() } label: { Image(systemName: "magnifyingglass") }
+                    .help(L("在此聊天中搜尋") + "（⌘F）")
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Button(L("查看資訊"), systemImage: "info.circle", action: openInfo)
+                        .disabled(peerUserId == nil && !telegram.isGroupOrChannel(chat))
+                    Button(L("在此聊天中搜尋"), systemImage: "magnifyingglass") { if !searching { toggleSearch() } }
+                    Divider()
+                    if telegram.isMuted(chat) {
+                        Button(L("開啟通知"), systemImage: "bell") { Task { await telegram.setMute(chat.id, seconds: 0) } }
+                    } else {
+                        Button(L("關閉通知"), systemImage: "bell.slash") {
+                            Task { await telegram.setMute(chat.id, seconds: Int(Int32.max)) }
+                        }
                     }
-                    .help(L("查看資訊"))
+                } label: {
+                    Image(systemName: "ellipsis")
                 }
-            } else if telegram.isGroupOrChannel(chat) {
-                // B3：群組／頻道資訊面板
-                ToolbarItem(placement: .primaryAction) {
-                    Button { showGroupInfo = true } label: {
-                        Image(systemName: "info.circle")
-                    }
-                    .help(telegram.isChannel(chat) ? L("頻道資訊") : L("群組資訊"))
-                }
+                .menuIndicator(.hidden)
+                .help(L("更多"))
             }
         }
         .sheet(isPresented: $showKey) {
@@ -301,7 +360,7 @@ struct ChatView: View {
     private var messageList: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: 6) {
+                LazyVStack(spacing: layout == .flat ? 3 : 6) {
                     olderLoader(proxy)
                     ForEach(Array(items.enumerated()), id: \.element.id) { i, m in
                         VStack(spacing: 6) {
@@ -309,18 +368,20 @@ struct ChatView: View {
                             if m.id == firstUnreadId { UnreadSeparator() }
                             Bubble(
                                 message: m,
-                                sender: chat.id > 0 ? nil : telegram.senderName(of: m),
+                                senderName: telegram.senderAvatar(of: m).title,
+                                nameColor: telegram.peerColorIndex(of: m),
+                                isGroup: chat.id < 0,
                                 status: telegram.outgoingStatus(of: m),
-                                // 同一人連續發的訊息，只在最後一則旁邊顯示頭像（跟官方 App 一樣）
-                                avatar: !m.isOutgoing && isLastOfRun(i) ? telegram.senderAvatar(of: m) : nil,
+                                firstOfRun: isFirstOfRun(i),
+                                lastOfRun: isLastOfRun(i),
+                                avatar: telegram.senderAvatar(of: m),
                                 reply: replyInfo(for: m),
                                 onReply: {
                                     replyingTo = m
                                     composerFocused = true
                                 },
-                                onJumpToReply: { id in
-                                    withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
-                                },
+                                // X1：跟搜尋、置頂列一樣：沒載入就先載入，捲過去並反白
+                                onJumpToReply: { id in jump(to: id) },
                                 onOpenPhoto: { viewingPhoto = m.id },
                                 onEdit: m.isOutgoing && Self.isText(m) ? { beginEdit(m) } : nil,
                                 onDelete: { beginDelete(m) },
@@ -330,7 +391,7 @@ struct ChatView: View {
                         }
                         .background(
                             RoundedRectangle(cornerRadius: 10)
-                                .fill(Color.accentColor.opacity(highlighted == m.id ? 0.18 : 0))
+                                .fill(AccentTheme.current.color.opacity(highlighted == m.id ? 0.18 : 0))
                         )
                         .id(m.id)
                     }
@@ -348,7 +409,7 @@ struct ChatView: View {
             } action: { _, near in
                 atBottom = near
             }
-            .background { ChatBackgroundView() }
+            .background { if bgStyle == .none { Color.chatSurface } else { ChatBackgroundView() } }
             .environment(\.chatHasBackground, bgStyle != .none)
             .overlay(alignment: .bottomTrailing) {
                 if !atBottom { jumpToLatest(proxy) }
@@ -358,6 +419,11 @@ struct ChatView: View {
                 guard let target else { return }
                 withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(target, anchor: .center) }
                 scrollTarget = nil
+                // 延遲排版：離得遠時第一次是用估計高度，排好後再校正一次
+                Task {
+                    try? await Task.sleep(for: .milliseconds(300))
+                    proxy.scrollTo(target, anchor: .center)
+                }
             }
             .onChange(of: items.last?.id) { _, _ in
                 if !didInitialScroll {
@@ -438,7 +504,7 @@ struct ChatView: View {
                         Text(chat.unreadCount > 99 ? "99+" : "\(chat.unreadCount)")
                             .font(.caption2.bold()).foregroundStyle(.white)
                             .padding(.horizontal, 5).padding(.vertical, 1)
-                            .background(Capsule().fill(Color.accentColor))
+                            .background(Capsule().fill(AccentTheme.current.color))
                             .offset(y: -10)
                     }
                 }
@@ -688,9 +754,9 @@ struct ChatView: View {
     }
 
     private var composer: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 12) {
             Button(action: pickFiles) {
-                Image(systemName: "paperclip").font(.system(size: 15))
+                Image(systemName: "paperclip").font(.system(size: 20)).foregroundStyle(.secondary)
             }
             .buttonStyle(.borderless)
             .help(L("附加圖片或檔案"))
@@ -709,7 +775,8 @@ struct ChatView: View {
                 .onSubmit(send)
             // 表情面板（送出箭頭左邊）：表情符號插入輸入框；貼圖、GIF 直接送出
             Button { showEmojiPanel.toggle() } label: {
-                Image(systemName: "face.smiling").font(.system(size: 17))
+                // C2：官方那種折角方形貼圖圖示
+                StickerGlyph().frame(width: 22, height: 22).foregroundStyle(.secondary)
             }
             .buttonStyle(.borderless)
             .help(L("表情符號、貼圖、GIF"))
@@ -734,13 +801,15 @@ struct ChatView: View {
                 .environmentObject(telegram)
             }
             Button(action: send) {
-                Image(systemName: "paperplane.fill")
+                Image(systemName: "paperplane.fill").font(.system(size: 20))
+                    .foregroundStyle(canSend ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
             }
             .buttonStyle(.borderless)
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(!canSend)
         }
-        .padding(12)
+        .padding(.horizontal, 14)
+        .frame(minHeight: 50)
     }
 
     private var canSend: Bool {
@@ -839,6 +908,9 @@ private struct DateSeparator: View {
     let date: Foundation.Date
     @AppStorage(UIScale.key) private var ui = UIScale.default
     @Environment(\.chatHasBackground) private var hasBackground
+    @AppStorage(MessageLayoutStyle.key) private var layout = MessageLayoutStyle.flat
+    /// S2：扁平且沒背景時，不要灰膠囊，改成較大的灰字
+    private var plain: Bool { layout == .flat && !hasBackground }
 
     var body: some View {
         Group {
@@ -852,10 +924,11 @@ private struct DateSeparator: View {
                 Text(date, format: .dateTime.year().month().day())
             }
         }
-        .font(.system(size: 11 * ui, weight: .semibold))
+        .font(.system(size: (plain ? 13 : 11) * ui, weight: plain ? .medium : .semibold))
         .foregroundStyle(hasBackground ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
-        .padding(.horizontal, 10).padding(.vertical, 3)
-        .background(Capsule().fill(hasBackground ? AnyShapeStyle(.black.opacity(0.3)) : AnyShapeStyle(.quaternary)))
+        .padding(.horizontal, 10).padding(.vertical, plain ? 6 : 3)
+        .background(Capsule().fill(hasBackground ? AnyShapeStyle(.black.opacity(0.3))
+                                   : plain ? AnyShapeStyle(Color.clear) : AnyShapeStyle(.quaternary)))
         .frame(maxWidth: .infinity)
         .padding(.vertical, 4)
     }
@@ -866,13 +939,15 @@ private struct UnreadSeparator: View {
     @Environment(\.chatHasBackground) private var hasBackground
 
     var body: some View {
-        HStack(spacing: 10) {
-            Rectangle().fill(Color.accentColor.opacity(0.4)).frame(height: 1)
-            Text(L("未讀訊息")).font(.caption.bold()).foregroundStyle(.tint)
-                .padding(.horizontal, hasBackground ? 8 : 0).padding(.vertical, hasBackground ? 2 : 0)
-                .background { if hasBackground { Capsule().fill(.regularMaterial) } }
-            Rectangle().fill(Color.accentColor.opacity(0.4)).frame(height: 1)
+        // S1：跟官方一樣的全寬淡灰橫條，置中「未讀訊息」
+        HStack {
+            Spacer()
+            Text(L("未讀訊息")).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+            Spacer()
         }
+        .padding(.vertical, 5)
+        .background(hasBackground ? AnyShapeStyle(.regularMaterial) : AnyShapeStyle(Color.primary.opacity(0.05)))
+        .padding(.horizontal, -12) // 抵銷列表左右內距，畫滿整個寬度
         .padding(.vertical, 6)
     }
 }
@@ -912,13 +987,21 @@ private struct AttachmentChip: View {
 }
 
 private struct Bubble: View {
+    @EnvironmentObject private var telegram: TelegramService
     let message: Message
-    /// 群組裡顯示發送者名稱；私聊為 nil
-    let sender: String?
+    /// 傳送者顯示名稱（扁平模式每串第一則都顯示；泡泡模式只在群組顯示）
+    let senderName: String
+    /// M3：傳送者的對象色編號（名稱、頭像）
+    let nameColor: Int
+    /// 泡泡模式是否顯示名稱（群組裡別人的訊息）
+    let isGroup: Bool
     /// 自己發出的訊息才有（✓ / ✓✓ / 傳送中 / 失敗）
     let status: OutgoingStatus?
-    /// 對方訊息、且是同一人連續訊息的最後一則時才有
-    let avatar: (id: Int64, title: String, photo: File?)?
+    /// 這一串的第一則（扁平：顯示頭像＋名字；泡泡：顯示名字）
+    let firstOfRun: Bool
+    /// 這一串的最後一則（泡泡：頭像放在最後一則旁邊）
+    let lastOfRun: Bool
+    let avatar: (id: Int64, title: String, photo: File?)
     /// 這則是回覆時，被回覆訊息的摘要
     let reply: ReplyInfo?
     let onReply: () -> Void
@@ -933,48 +1016,187 @@ private struct Bubble: View {
 
     @AppStorage(ChatFontSize.key) private var fontSize = ChatFontSize.default
     @AppStorage(UIScale.key) private var ui = UIScale.default
+    @AppStorage(MessageLayoutStyle.key) private var layout = MessageLayoutStyle.flat
+    @Environment(\.colorScheme) private var scheme
     /// 右鍵選單（表情列＋功能）是否開著
     @State private var showMenu = false
 
+    private var flat: Bool { layout == .flat }
     private var outgoing: Bool { message.isOutgoing }
-    private static let avatarSize: CGFloat = 30
+    /// 文字是否畫在主題色泡泡上（白字）：只有泡泡模式的自己訊息
+    private var onAccent: Bool { outgoing && !flat }
+    private var nameStyle: Color { PeerColor.name(nameColor, dark: scheme == .dark) }
+    /// T3：扁平 36pt；泡泡 32pt
+    private var avatarSize: CGFloat { flat ? 36 : 32 }
 
     var body: some View {
+        if flat { flatRow } else { bubbleRow }
+    }
+
+    // MARK: - 扁平（M1、M2、M4、T3）
+
+    private var flatRow: some View {
+        HStack(alignment: .top, spacing: 12) {
+            // M2：頭像放在一串的第一則，與名字同高
+            Group {
+                if firstOfRun {
+                    avatarView
+                } else {
+                    Color.clear.frame(width: avatarSize, height: 1)
+                }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                if firstOfRun {
+                    Text(senderName).font(.system(size: 13.5 * ui, weight: .semibold))
+                        .foregroundStyle(nameStyle).lineLimit(1)
+                }
+                replyHeader
+                flatContent
+                ReactionChips(message: message, onAccent: false)
+            }
+            .frame(maxWidth: 640, alignment: .leading)
+            .overlay(RightClickCatcher { showMenu = true })
+            .popover(isPresented: $showMenu, arrowEdge: .trailing) { menu }
+            Spacer(minLength: 8)
+            // M4：時間在右上（第一則與名字同一行）
+            metaRow(onAccent: false)
+                .padding(.top, firstOfRun ? 2 : 1)
+        }
+        .padding(.top, firstOfRun ? 8 : 0)
+    }
+
+    @ViewBuilder
+    private var flatContent: some View {
+        switch message.content {
+        case .messagePhoto(let p):
+            media(caption: p.caption) {
+                PhotoView(photo: p.photo, maxWidth: 360, maxHeight: 400, onOpen: onOpenPhoto)
+            }
+        case .messageVideo(let v):
+            media(caption: v.caption) {
+                VideoThumbView(kind: .video(duration: v.video.duration),
+                               thumbnail: v.video.thumbnail, minithumbnail: v.video.minithumbnail,
+                               file: v.video.video, width: v.video.width, height: v.video.height)
+            }
+        case .messageAnimation(let a):
+            media(caption: a.caption) {
+                VideoThumbView(kind: .gif,
+                               thumbnail: a.animation.thumbnail, minithumbnail: a.animation.minithumbnail,
+                               file: a.animation.animation, width: a.animation.width, height: a.animation.height,
+                               mimeType: a.animation.mimeType)
+            }
+        case .messageVideoNote(let n):
+            VideoThumbView(kind: .round(duration: n.videoNote.duration),
+                           thumbnail: n.videoNote.thumbnail, minithumbnail: n.videoNote.minithumbnail,
+                           file: n.videoNote.video, width: n.videoNote.length, height: n.videoNote.length)
+        case .messageDocument(let d):
+            media(caption: d.caption) {
+                FileRow(file: d.document.document, name: d.document.fileName, icon: nil,
+                        mimeType: d.document.mimeType, outgoing: false)
+                    .frame(maxWidth: 360, alignment: .leading)
+            }
+        case .messageAudio(let a):
+            media(caption: a.caption) {
+                FileRow(file: a.audio.audio,
+                        name: [a.audio.performer, a.audio.title].filter { !$0.isEmpty }.joined(separator: " – ")
+                            .nonEmpty ?? a.audio.fileName,
+                        icon: "music.note", mimeType: a.audio.mimeType, outgoing: false)
+                    .frame(maxWidth: 360, alignment: .leading)
+            }
+        case .messageVoiceNote(let v):
+            media(caption: v.caption) {
+                VoiceNoteView(message: message, note: v.voiceNote, isListened: v.isListened, outgoing: false)
+            }
+        case .messageSticker(let s):
+            StickerView(sticker: s.sticker)
+        default:
+            VStack(alignment: .leading, spacing: 6) {
+                if let preview = linkPreview, preview.showAboveText { LinkPreviewCard(preview: preview, outgoing: false) }
+                bodyTextView
+                if let preview = linkPreview, !preview.showAboveText { LinkPreviewCard(preview: preview, outgoing: false) }
+            }
+        }
+    }
+
+    /// 媒體＋說明（扁平模式）
+    private func media<Media: View>(caption: FormattedText, @ViewBuilder content: () -> Media) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            content()
+            if !caption.text.isEmpty {
+                captionText(caption)
+            }
+        }
+    }
+
+    // MARK: - 泡泡（原本的樣子，加上 M2、M3、M5、P2、P3、R2 的修正）
+
+    private var bubbleRow: some View {
         HStack(alignment: .bottom, spacing: 8) {
             if outgoing {
                 Spacer(minLength: 80)
-            } else if let avatar {
-                Avatar(title: avatar.title, id: avatar.id, photo: avatar.photo, size: Self.avatarSize)
-                    .contentShape(Circle())
-                    .onTapGesture(perform: onAvatarTap)
-                    .help(L("查看資訊"))
+            } else if lastOfRun {
+                avatarView
             } else {
                 // 沒頭像的訊息也保留位置，讓同一人的泡泡左緣對齊
-                Color.clear.frame(width: Self.avatarSize, height: 1)
+                Color.clear.frame(width: avatarSize, height: 1)
             }
             VStack(alignment: outgoing ? .trailing : .leading, spacing: 4) {
                 bubble
                     // 右鍵：跳出仿官方的選單（上方表情列＋功能清單）
                     .overlay(RightClickCatcher { showMenu = true })
-                    .popover(isPresented: $showMenu, arrowEdge: outgoing ? .leading : .trailing) {
-                        MessageMenu(
-                            message: message, copyText: copyText,
-                            onReply: onReply, onEdit: onEdit, onForward: onForward, onDelete: onDelete,
-                            dismiss: { showMenu = false }
-                        )
-                    }
-                ReactionChips(message: message)
+                    .popover(isPresented: $showMenu, arrowEdge: outgoing ? .leading : .trailing) { menu }
+                // 貼圖、圓形影片沒有泡泡：表情回應放下面
+                if !hasBubble { ReactionChips(message: message, onAccent: false) }
             }
             if !outgoing { Spacer(minLength: 80) }
+        }
+    }
+
+    private var menu: some View {
+        MessageMenu(
+            message: message, copyText: copyText,
+            onReply: onReply, onEdit: onEdit, onForward: onForward, onDelete: onDelete,
+            dismiss: { showMenu = false }
+        )
+    }
+
+    private var avatarView: some View {
+        Avatar(title: avatar.title, id: avatar.id, photo: avatar.photo, size: avatarSize)
+            .contentShape(Circle())
+            .onTapGesture(perform: onAvatarTap)
+            .help(L("查看資訊"))
+    }
+
+    private var hasBubble: Bool {
+        switch message.content {
+        case .messageSticker, .messageVideoNote: return false
+        default: return true
         }
     }
 
     /// 泡泡內文：文字訊息套用格式（連結可點、粗體…），其他類型用預覽文字
     private var bodyText: AttributedString {
         if case .messageText(let t) = message.content {
-            return RichText.attributed(t.text, outgoing: outgoing)
+            return RichText.attributed(t.text, outgoing: onAccent)
         }
         return AttributedString(message.content.previewText)
+    }
+
+    /// T1：內文行距加大
+    private var bodyTextView: some View {
+        Text(bodyText)
+            .font(.system(size: fontSize))
+            .lineSpacing(3)
+            .textSelection(.enabled)
+            .multilineTextAlignment(.leading)
+    }
+
+    private func captionText(_ caption: FormattedText) -> some View {
+        Text(RichText.attributed(caption, outgoing: onAccent))
+            .font(.system(size: fontSize))
+            .lineSpacing(3)
+            .textSelection(.enabled)
+            .multilineTextAlignment(.leading)
     }
 
     /// A11：文字訊息附帶的連結預覽（不支援的類型不顯示）
@@ -996,27 +1218,34 @@ private struct Bubble: View {
         }
     }
 
-    /// 泡泡頂端的引用條：左邊一條色線＋被回覆者名稱＋一行預覽，點一下跳到原訊息
+    /// M5：引用條用被引用者的顏色；被引用的是照片／影片時顯示小縮圖；點一下跳到原訊息（X1）
     @ViewBuilder
     private var replyHeader: some View {
         if let reply {
+            let color = PeerColor.name(reply.colorIndex, dark: scheme == .dark)
             HStack(spacing: 6) {
                 RoundedRectangle(cornerRadius: 1.5)
-                    .fill(outgoing ? AnyShapeStyle(.white) : AnyShapeStyle(.tint))
+                    .fill(onAccent ? Color.white : color)
                     .frame(width: 3)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(reply.name).font(.caption.bold())
-                        .foregroundStyle(outgoing ? AnyShapeStyle(.white) : AnyShapeStyle(.tint))
-                    Text(reply.text).font(.caption).lineLimit(1)
-                        .foregroundStyle(outgoing ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary))
+                if let t = reply.thumb, let img = ImageCache.image(minithumbnail: t) {
+                    Image(nsImage: img).resizable().scaledToFill()
+                        .frame(width: 32, height: 32)
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
                 }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(reply.name).font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(onAccent ? Color.white : color)
+                    Text(reply.text).font(.system(size: 12)).lineLimit(1)
+                        .foregroundStyle(onAccent ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.primary))
+                }
+                Spacer(minLength: 0)
             }
-            .padding(.vertical, 4).padding(.horizontal, 6)
-            .frame(maxWidth: 300, alignment: .leading)
-            .fixedSize(horizontal: true, vertical: false)
+            .padding(.vertical, 4).padding(.leading, 6).padding(.trailing, 10)
+            .frame(maxWidth: flat ? 600 : 300, alignment: .leading)
+            .fixedSize(horizontal: !flat, vertical: false)
             .background(
                 RoundedRectangle(cornerRadius: 6)
-                    .fill(outgoing ? AnyShapeStyle(.white.opacity(0.18)) : AnyShapeStyle(.tint.opacity(0.1)))
+                    .fill(onAccent ? Color.white.opacity(0.18) : color.opacity(0.1))
             )
             .contentShape(Rectangle())
             .onTapGesture { onJumpToReply(reply.messageId) }
@@ -1028,15 +1257,18 @@ private struct Bubble: View {
     private var bubble: some View {
         switch message.content {
         case .messagePhoto(let p):
-            mediaBubble(caption: p.caption) { PhotoView(photo: p.photo, onOpen: onOpenPhoto) }
+            // P2／P3：照片完整顯示不裁切；說明文字寬度跟照片一樣，左右留白對稱
+            mediaBubble(caption: p.caption, width: PhotoView.displaySize(of: p.photo, maxWidth: 320, maxHeight: 360).width) {
+                PhotoView(photo: p.photo, onOpen: onOpenPhoto)
+            }
         case .messageVideo(let v):
-            mediaBubble(caption: v.caption) {
+            mediaBubble(caption: v.caption, width: nil) {
                 VideoThumbView(kind: .video(duration: v.video.duration),
                                thumbnail: v.video.thumbnail, minithumbnail: v.video.minithumbnail,
                                file: v.video.video, width: v.video.width, height: v.video.height)
             }
         case .messageAnimation(let a):
-            mediaBubble(caption: a.caption) {
+            mediaBubble(caption: a.caption, width: nil) {
                 VideoThumbView(kind: .gif,
                                thumbnail: a.animation.thumbnail, minithumbnail: a.animation.minithumbnail,
                                file: a.animation.animation, width: a.animation.width, height: a.animation.height,
@@ -1079,22 +1311,20 @@ private struct Bubble: View {
         }
     }
 
-    /// 圖片／影片／GIF：媒體在上、說明文字＋時間在下，泡泡內距較小
-    private func mediaBubble<Media: View>(caption: FormattedText, @ViewBuilder media: () -> Media) -> some View {
+    /// 圖片／影片／GIF：媒體在上、說明文字＋時間在下；R2：表情回應放在泡泡裡
+    private func mediaBubble<Media: View>(caption: FormattedText, width: CGFloat?,
+                                          @ViewBuilder media: () -> Media) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             senderLabel.padding(.horizontal, 6).padding(.top, 2)
             replyHeader
             media()
-            BubbleContentLayout(maxWidth: 320) {
-                if !caption.text.isEmpty {
-                    Text(RichText.attributed(caption, outgoing: outgoing))
-                        .font(.system(size: fontSize))
-                        .textSelection(.enabled)
-                        .multilineTextAlignment(.leading)
-                }
+            BubbleContentLayout(maxWidth: max((width ?? 320) - 12, 120)) {
+                if !caption.text.isEmpty { captionText(caption) }
                 meta
             }
-            .padding(.horizontal, 6).padding(.bottom, 2)
+            .padding(.horizontal, 6)
+            ReactionChips(message: message, onAccent: onAccent).padding(.horizontal, 6)
+                .padding(.bottom, 2)
         }
         .padding(4)
         .modifier(BubbleBackground(outgoing: outgoing))
@@ -1107,14 +1337,10 @@ private struct Bubble: View {
             replyHeader
             content()
             BubbleContentLayout(maxWidth: 320) {
-                if !caption.text.isEmpty {
-                    Text(RichText.attributed(caption, outgoing: outgoing))
-                        .font(.system(size: fontSize))
-                        .textSelection(.enabled)
-                        .multilineTextAlignment(.leading)
-                }
+                if !caption.text.isEmpty { captionText(caption) }
                 meta
             }
+            ReactionChips(message: message, onAccent: onAccent)
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
         .modifier(BubbleBackground(outgoing: outgoing))
@@ -1123,7 +1349,7 @@ private struct Bubble: View {
     /// 沒有泡泡的訊息（貼圖、圓形影片）用的時間＋打勾：放在半透明小膠囊裡
     private var floatingMeta: some View {
         HStack(spacing: 4) {
-            Text(message.dateValue, format: .dateTime.hour().minute()).font(.caption2)
+            Text(TimeFormat.short(message.dateValue)).font(.caption2.monospacedDigit())
             if let status { StatusTicks(status: status, color: .white) }
         }
         .foregroundStyle(.white)
@@ -1140,46 +1366,56 @@ private struct Bubble: View {
                 if let preview = linkPreview {
                     // A11：文字＋連結預覽卡當成一塊內容，時間仍排在右下
                     VStack(alignment: .leading, spacing: 6) {
-                        if preview.showAboveText { LinkPreviewCard(preview: preview, outgoing: outgoing) }
-                        Text(bodyText)
-                            .font(.system(size: fontSize))
-                            .textSelection(.enabled)
-                            .multilineTextAlignment(.leading)
-                        if !preview.showAboveText { LinkPreviewCard(preview: preview, outgoing: outgoing) }
+                        if preview.showAboveText { LinkPreviewCard(preview: preview, outgoing: onAccent) }
+                        bodyTextView
+                        if !preview.showAboveText { LinkPreviewCard(preview: preview, outgoing: onAccent) }
                     }
                 } else {
-                    Text(bodyText)
-                        .font(.system(size: fontSize))
-                        .textSelection(.enabled)
-                        .multilineTextAlignment(.leading)
+                    bodyTextView
                 }
                 meta
             }
+            ReactionChips(message: message, onAccent: onAccent)
         }
         .padding(.horizontal, 12).padding(.vertical, 7)
         .modifier(BubbleBackground(outgoing: outgoing))
     }
 
+    /// 泡泡模式：群組裡別人的訊息，一串的第一則顯示名字（M3：對象色）
     @ViewBuilder
     private var senderLabel: some View {
-        if !outgoing, let sender {
-            Text(sender).font(.system(size: 11 * ui, weight: .bold)).foregroundStyle(.tint)
+        if !outgoing, isGroup, firstOfRun {
+            Text(senderName).font(.system(size: 12 * ui, weight: .semibold)).foregroundStyle(nameStyle)
         }
     }
 
+    /// 泡泡內右下角的時間
     private var meta: some View {
+        metaRow(onAccent: onAccent)
+    }
+
+    /// 時間＋已編輯＋自毀＋回覆數（M6）＋已讀勾
+    private func metaRow(onAccent: Bool) -> some View {
         HStack(spacing: 4) {
-            if message.editDate > 0 { Text(L("已編輯")).font(.caption2) }
-            if message.autoDeleteIn > 0 || message.selfDestructIn > 0 {
-                Image(systemName: "timer").font(.caption2)
+            if let n = message.interactionInfo?.replyInfo?.replyCount, n > 0 {
+                HStack(spacing: 2) {
+                    Image(systemName: "arrowshape.turn.up.left.fill").font(.system(size: 9))
+                    Text("\(n)")
+                }
+                .help(L("%d 則回覆", n))
             }
-            Text(message.dateValue, format: .dateTime.hour().minute())
-                .font(.system(size: 10 * ui))
+            if message.editDate > 0 { Text(L("已編輯")) }
+            if message.autoDeleteIn > 0 || message.selfDestructIn > 0 {
+                Image(systemName: "timer")
+            }
+            Text(TimeFormat.short(message.dateValue)).monospacedDigit()
             if let status {
-                StatusTicks(status: status, color: .white.opacity(0.9))
+                StatusTicks(status: status, color: onAccent ? .white.opacity(0.9) : AccentTheme.current.color)
             }
         }
-        .foregroundStyle(outgoing ? .white.opacity(0.75) : .secondary)
+        .font(.system(size: 11 * ui))
+        .foregroundStyle(onAccent ? AnyShapeStyle(.white.opacity(0.75)) : AnyShapeStyle(.secondary))
+        .fixedSize()
     }
 }
 
@@ -1188,6 +1424,10 @@ struct ReplyInfo {
     let messageId: Int64
     let name: String
     let text: String
+    /// M5：被引用者的對象色
+    var colorIndex: Int = 5
+    /// M5：被引用的是照片／影片時的小縮圖
+    var thumb: Minithumbnail? = nil
 }
 
 private struct BubbleBackground: ViewModifier {
@@ -1247,5 +1487,39 @@ struct BubbleContentLayout: Layout {
                           proposal: ProposedViewSize(width: bounds.width, height: text.height))
         subviews[1].place(at: CGPoint(x: bounds.maxX, y: bounds.minY + text.height + spacing),
                           anchor: .topTrailing, proposal: .unspecified)
+    }
+}
+
+/// C2：折角方形貼圖圖示（外框＋右下折角＋笑臉）
+private struct StickerGlyph: View {
+    var body: some View {
+        Canvas { ctx, size in
+            let w = size.width, h = size.height
+            let lw = max(1.5, w * 0.08)
+            let r = w * 0.26, fold = w * 0.34
+            var outline = Path()
+            outline.move(to: CGPoint(x: r, y: 0))
+            outline.addLine(to: CGPoint(x: w - r, y: 0))
+            outline.addQuadCurve(to: CGPoint(x: w, y: r), control: CGPoint(x: w, y: 0))
+            outline.addLine(to: CGPoint(x: w, y: h - fold))
+            outline.addLine(to: CGPoint(x: w - fold, y: h))
+            outline.addLine(to: CGPoint(x: r, y: h))
+            outline.addQuadCurve(to: CGPoint(x: 0, y: h - r), control: CGPoint(x: 0, y: h))
+            outline.addLine(to: CGPoint(x: 0, y: r))
+            outline.addQuadCurve(to: CGPoint(x: r, y: 0), control: CGPoint(x: 0, y: 0))
+            var corner = Path()
+            corner.move(to: CGPoint(x: w, y: h - fold))
+            corner.addQuadCurve(to: CGPoint(x: w - fold, y: h), control: CGPoint(x: w - fold, y: h - fold))
+            var smile = Path()
+            smile.move(to: CGPoint(x: w * 0.3, y: h * 0.58))
+            smile.addQuadCurve(to: CGPoint(x: w * 0.62, y: h * 0.58), control: CGPoint(x: w * 0.46, y: h * 0.74))
+            let style = StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round)
+            ctx.stroke(outline, with: .foreground, style: style)
+            ctx.stroke(corner, with: .foreground, style: style)
+            ctx.stroke(smile, with: .foreground, style: style)
+            let eye = w * 0.075
+            ctx.fill(Path(ellipseIn: CGRect(x: w * 0.33 - eye, y: h * 0.38 - eye, width: eye * 2, height: eye * 2)), with: .foreground)
+            ctx.fill(Path(ellipseIn: CGRect(x: w * 0.59 - eye, y: h * 0.38 - eye, width: eye * 2, height: eye * 2)), with: .foreground)
+        }
     }
 }

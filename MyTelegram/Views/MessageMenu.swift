@@ -64,7 +64,7 @@ struct MessageMenu: View {
                     } label: {
                         Text(emoji).font(.system(size: 24))
                             .frame(width: 36, height: 36)
-                            .background(Circle().fill(isChosen(emoji) ? Color.accentColor.opacity(0.25) : .clear))
+                            .background(Circle().fill(isChosen(emoji) ? AccentTheme.current.color.opacity(0.25) : .clear))
                     }
                     .buttonStyle(.plain)
                 }
@@ -148,10 +148,21 @@ private struct MenuRowStyle: SwiftUI.ButtonStyle {
 struct ReactionChips: View {
     @EnvironmentObject private var telegram: TelegramService
     let message: Message
+    /// 放在自己的泡泡（主題色底）裡：改用白色系
+    var onAccent = false
 
-    private var items: [(emoji: String, count: Int, chosen: Bool)] {
+    private struct Item {
+        let emoji: String
+        let count: Int
+        let chosen: Bool
+        let senders: [MessageSender]
+    }
+
+    private var items: [Item] {
         (message.interactionInfo?.reactions?.reactions ?? []).compactMap { r in
-            if case .reactionTypeEmoji(let e) = r.type { return (e.emoji, r.totalCount, r.isChosen) }
+            if case .reactionTypeEmoji(let e) = r.type {
+                return Item(emoji: e.emoji, count: r.totalCount, chosen: r.isChosen, senders: r.recentSenderIds)
+            }
             return nil
         }
     }
@@ -163,17 +174,50 @@ struct ReactionChips: View {
                     Button {
                         Task { await telegram.toggleReaction(message, emoji: r.emoji) }
                     } label: {
-                        HStack(spacing: 3) {
-                            Text(r.emoji)
-                            Text("\(r.count)").font(.caption.bold().monospacedDigit())
+                        HStack(spacing: 4) {
+                            Text(r.emoji).font(.system(size: 15))
+                            // R1：3 人以內且知道是誰 → 顯示頭像；否則顯示人數
+                            if r.count <= 3, r.senders.count == r.count {
+                                HStack(spacing: -5) {
+                                    ForEach(Array(r.senders.enumerated()), id: \.offset) { _, s in
+                                        senderAvatar(s)
+                                            .overlay(Circle().strokeBorder(chipFill(r), lineWidth: 1.5))
+                                    }
+                                }
+                            } else {
+                                Text("\(r.count)").font(.system(size: 12, weight: .semibold).monospacedDigit())
+                            }
                         }
-                        .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(Capsule().fill(r.chosen ? Color.accentColor : Color.secondary.opacity(0.15)))
-                        .foregroundStyle(r.chosen ? .white : .primary)
+                        // R2：26pt 高的膠囊
+                        .padding(.horizontal, 8)
+                        .frame(height: 26)
+                        .background(Capsule().fill(chipFill(r)))
+                        .foregroundStyle(r.chosen ? (onAccent ? AccentTheme.current.color : .white)
+                                         : (onAccent ? .white : .primary))
                     }
                     .buttonStyle(.plain)
                 }
             }
+            .padding(.top, 2)
+        }
+    }
+
+    private func chipFill(_ r: Item) -> Color {
+        if r.chosen { return onAccent ? .white : AccentTheme.current.color }
+        return onAccent ? .white.opacity(0.2) : AccentTheme.current.color.opacity(0.12)
+    }
+
+    @ViewBuilder
+    private func senderAvatar(_ s: MessageSender) -> some View {
+        switch s {
+        case .messageSenderUser(let u):
+            let user = telegram.users[u.userId]
+            Avatar(title: user.map { [$0.firstName, $0.lastName].filter { !$0.isEmpty }.joined(separator: " ") } ?? "?",
+                   id: u.userId, photo: user?.profilePhoto?.small, minithumbnail: user?.profilePhoto?.minithumbnail, size: 18)
+        case .messageSenderChat(let c):
+            let chat = telegram.chats[c.chatId]
+            Avatar(title: chat?.title ?? "?", id: c.chatId, photo: chat?.photo?.small,
+                   minithumbnail: chat?.photo?.minithumbnail, size: 18)
         }
     }
 }

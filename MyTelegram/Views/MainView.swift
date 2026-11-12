@@ -5,6 +5,7 @@ struct MainView: View {
     @EnvironmentObject private var telegram: TelegramService
     @EnvironmentObject private var accounts: AccountManager
     @State private var confirmLogout = false
+    @FocusState private var searchFocused: Bool
     @State private var selection: Int64?
     @AppStorage(UIScale.key) private var ui = UIScale.default
     @State private var search = ""
@@ -294,7 +295,7 @@ struct MainView: View {
     }
 
     private var chatList: some View {
-        List(selection: $selection) {
+        List {
             if search.isEmpty {
                 if list == .archive {
                     Button {
@@ -322,9 +323,17 @@ struct MainView: View {
                     muted: telegram.isMuted(chat),
                     typing: telegram.typingText(chatId: chat.id),
                     online: telegram.isOnline(chatId: chat.id),
-                    showDraft: !chat.draftText.isEmpty && selection != chat.id
+                    showDraft: !chat.draftText.isEmpty && selection != chat.id,
+                    selected: selection == chat.id
                 )
-                .tag(chat.id)
+                // L3：選取列用主題色圓角底＋白字（不用系統選取色）
+                .contentShape(Rectangle())
+                .onTapGesture { selection = chat.id }
+                .listRowBackground(
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(selection == chat.id ? AnyShapeStyle(AccentTheme.current.color) : AnyShapeStyle(Color.clear))
+                        .padding(.horizontal, 6)
+                )
                 .contextMenu { chatMenu(chat) }
             }
             if !search.isEmpty, !messageResults.isEmpty {
@@ -338,7 +347,17 @@ struct MainView: View {
                 }
             }
         }
-        .searchable(text: $search, placement: .sidebar, prompt: L("搜尋聊天"))
+        .searchable(text: $search, placement: .sidebar, prompt: L("搜尋 (⌘K)"))
+        .searchFocused($searchFocused)
+        .background {
+            // L7：⌘K 跳到搜尋欄
+            Button("") { searchFocused = true }
+                .keyboardShortcut("k", modifiers: .command)
+                .opacity(0).allowsHitTesting(false)
+        }
+        // T2：淺色模式純白底
+        .scrollContentBackground(.hidden)
+        .background(Color.chatSurface)
         .overlay {
             if visibleChats.isEmpty, search.isEmpty, list != .main {
                 Text(list == .archive ? L("沒有封存的聊天") : L("這個資料夾沒有聊天"))
@@ -394,7 +413,7 @@ private struct FolderRail: View {
                                 .multilineTextAlignment(.center)
                         }
                         .frame(width: 64 * ui)
-                        .foregroundStyle(selection == item.key ? Color.accentColor : .secondary)
+                        .foregroundStyle(selection == item.key ? AccentTheme.current.color : .secondary)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -489,11 +508,55 @@ private struct ChatRow: View {
     let online: Bool
     /// A9：有草稿且不是目前開著的聊天
     let showDraft: Bool
+    /// L3：選取中（主題色底、白字）
+    var selected: Bool = false
+    @EnvironmentObject private var telegram: TelegramService
+    @Environment(\.colorScheme) private var scheme
     @AppStorage(UIScale.key) private var ui = UIScale.default
     @AppStorage(ListDensity.key) private var density = ListDensity.standard
 
     private var avatarSize: CGFloat { density.avatar * ui }
     private var chatIsSecret: Bool { if case .chatTypeSecret? = chat.type { return true } else { return false } }
+
+    // 選取時文字一律白色
+    private var primaryStyle: AnyShapeStyle { selected ? AnyShapeStyle(Color.white) : AnyShapeStyle(.primary) }
+    private var secondaryStyle: AnyShapeStyle { selected ? AnyShapeStyle(Color.white.opacity(0.85)) : AnyShapeStyle(.secondary) }
+
+    /// L2：群組（不含頻道）最後一則的傳送者；自己發的顯示「您」
+    private var groupSender: (id: Int64, name: String, photo: File?)? {
+        guard let m = chat.lastMessage else { return nil }
+        switch chat.type {
+        case .chatTypeBasicGroup?: break
+        case .chatTypeSupergroup(let g)? where !g.isChannel: break
+        default: return nil
+        }
+        let s = telegram.senderAvatar(of: m)
+        return (s.id, m.isOutgoing ? L("您") : s.title, s.photo)
+    }
+
+    /// L6：照片／影片的預覽小縮圖
+    private var previewThumb: Minithumbnail? {
+        switch chat.lastMessage?.content {
+        case .messagePhoto(let p)?: return p.photo.minithumbnail
+        case .messageVideo(let v)?: return v.video.minithumbnail
+        case .messageAnimation(let a)?: return a.animation.minithumbnail
+        default: return nil
+        }
+    }
+
+    /// 有縮圖時文字只放說明（沒說明就寫「圖片」「影片」），不再重複「🖼️ 圖片」
+    private var previewText: String {
+        guard let m = chat.lastMessage else { return "" }
+        if previewThumb != nil {
+            switch m.content {
+            case .messagePhoto(let p): return p.caption.text.isEmpty ? L("圖片") : p.caption.text
+            case .messageVideo(let v): return v.caption.text.isEmpty ? L("影片") : v.caption.text
+            case .messageAnimation(let a): return a.caption.text.isEmpty ? "GIF" : a.caption.text
+            default: break
+            }
+        }
+        return m.content.previewText
+    }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -511,32 +574,34 @@ private struct ChatRow: View {
                 if online {
                     Circle().fill(Color.green)
                         .frame(width: max(9, avatarSize * 0.27), height: max(9, avatarSize * 0.27))
-                        .overlay(Circle().strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 2))
+                        .overlay(Circle().strokeBorder(selected ? AccentTheme.current.color : Color.chatSurface, lineWidth: 2))
                 }
             }
             VStack(alignment: .leading, spacing: density.lineSpacing) {
                 HStack(spacing: 4) {
                     if case .chatTypeSecret? = chat.type {
-                        Image(systemName: "lock.fill").font(.system(size: 10.5 * ui)).foregroundStyle(.green)
+                        Image(systemName: "lock.fill").font(.system(size: 10.5 * ui))
+                            .foregroundStyle(selected ? Color.white : Color.green)
                     }
                     Text(isSaved ? L("儲存的訊息") : chat.title).font(.system(size: 13.5 * ui, weight: .semibold)).lineLimit(1)
-                        .foregroundStyle(chatIsSecret ? AnyShapeStyle(Color.green) : AnyShapeStyle(.primary))
+                        .foregroundStyle(chatIsSecret && !selected ? AnyShapeStyle(Color.green) : primaryStyle)
                     if muted {
-                        Image(systemName: "speaker.slash.fill").font(.system(size: 10 * ui)).foregroundStyle(.tertiary)
+                        Image(systemName: "speaker.slash.fill").font(.system(size: 10 * ui))
+                            .foregroundStyle(selected ? AnyShapeStyle(Color.white.opacity(0.7)) : AnyShapeStyle(.tertiary))
                     }
                     if pinned {
-                        Image(systemName: "pin.fill").font(.system(size: 10 * ui)).foregroundStyle(.secondary)
+                        Image(systemName: "pin.fill").font(.system(size: 10 * ui)).foregroundStyle(secondaryStyle)
                     }
                     Spacer()
                     if let status {
-                        StatusTicks(status: status, color: .green)
+                        StatusTicks(status: status, color: selected ? .white : .green)
                     }
                     if let m = chat.lastMessage {
-                        Text(m.dateValue, format: Self.timeFormat(for: m.dateValue))
-                            .font(.system(size: 11 * ui)).foregroundStyle(.secondary)
+                        Text(Self.timeText(m.dateValue))
+                            .font(.system(size: 11 * ui).monospacedDigit()).foregroundStyle(secondaryStyle)
                     }
                 }
-                HStack(alignment: density.previewLines > 1 ? .top : .center, spacing: 4) {
+                HStack(alignment: (density.previewLines > 1 || groupSender != nil) ? .bottom : .center, spacing: 4) {
                     preview
                     Spacer()
                     if chat.unreadMentionCount > 0 {
@@ -544,13 +609,15 @@ private struct ChatRow: View {
                         Text("@")
                             .font(.system(size: 11 * ui, weight: .bold)).foregroundStyle(.white)
                             .frame(width: 20 * ui, height: 20 * ui)
-                            .background(Circle().fill(Color.accentColor))
+                            .background(Circle().fill(AccentTheme.current.color))
                     }
                     if chat.unreadCount > 0 {
                         Text(chat.unreadCount > 999 ? "999+" : "\(chat.unreadCount)")
-                            .font(.system(size: 10.5 * ui, weight: .bold)).foregroundStyle(.white)
+                            .font(.system(size: 10.5 * ui, weight: .bold))
+                            .foregroundStyle(selected ? AccentTheme.current.color : .white)
                             .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(Capsule().fill(muted ? AnyShapeStyle(Color.gray) : AnyShapeStyle(.tint)))
+                            .background(Capsule().fill(selected ? AnyShapeStyle(Color.white)
+                                                       : muted ? AnyShapeStyle(Color.gray) : AnyShapeStyle(.tint)))
                     }
                 }
             }
@@ -558,25 +625,51 @@ private struct ChatRow: View {
         .padding(.vertical, density.padding * ui)
     }
 
-    /// 預覽：正在輸入 > 草稿 > 最後一則訊息
+    /// 預覽：正在輸入 > 草稿 > 最後一則訊息（群組多一行傳送者）
     @ViewBuilder
     private var preview: some View {
         if let typing {
-            Text(typing).font(.system(size: 12.5 * ui)).foregroundStyle(.tint).lineLimit(1)
+            Text(typing).font(.system(size: 12.5 * ui)).foregroundStyle(selected ? AnyShapeStyle(Color.white) : AnyShapeStyle(.tint)).lineLimit(1)
         } else if showDraft {
-            (Text(L("草稿：")).foregroundStyle(.red) + Text(chat.draftText).foregroundStyle(.secondary))
+            (Text(L("草稿：")).foregroundStyle(selected ? Color.white : Color.red) + Text(chat.draftText).foregroundStyle(secondaryStyle))
                 .font(.system(size: 12.5 * ui)).lineLimit(density.previewLines)
+        } else if let g = groupSender, density != .compact {
+            // L2：傳送者（小頭像＋名字）一行、訊息一行
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 4) {
+                    Avatar(title: g.name, id: g.id, photo: g.photo, size: 15 * ui)
+                    Text(g.name).font(.system(size: 12.5 * ui)).foregroundStyle(primaryStyle).lineLimit(1)
+                }
+                messageLine(lines: 1)
+            }
+        } else if let g = groupSender {
+            // 緊湊：「名字：訊息」一行
+            (Text(g.name + "：").foregroundStyle(primaryStyle) + Text(previewText).foregroundStyle(secondaryStyle))
+                .font(.system(size: 12.5 * ui)).lineLimit(1)
         } else {
-            Text(chat.lastMessage?.content.previewText ?? "")
-                .font(.system(size: 12.5 * ui)).foregroundStyle(.secondary).lineLimit(density.previewLines)
+            messageLine(lines: density.previewLines)
+        }
+    }
+
+    /// 訊息預覽：照片／影片前面加小縮圖（L6）
+    private func messageLine(lines: Int) -> some View {
+        HStack(spacing: 4) {
+            if let t = previewThumb, let img = ImageCache.image(minithumbnail: t) {
+                Image(nsImage: img).resizable().scaledToFill()
+                    .frame(width: 16 * ui, height: 16 * ui)
+                    .clipShape(RoundedRectangle(cornerRadius: 3))
+            }
+            Text(previewText)
+                .font(.system(size: 12.5 * ui)).foregroundStyle(secondaryStyle).lineLimit(lines)
                 .multilineTextAlignment(.leading)
         }
     }
 
-    static func timeFormat(for date: Foundation.Date) -> Foundation.Date.FormatStyle {
+    /// L5：今天顯示時間（預設 24 小時制），之前顯示日期
+    static func timeText(_ date: Foundation.Date) -> String {
         Calendar.current.isDateInToday(date)
-            ? .dateTime.hour().minute()
-            : .dateTime.month(.defaultDigits).day()
+            ? TimeFormat.short(date)
+            : date.formatted(.dateTime.month(.defaultDigits).day())
     }
 }
 
@@ -641,7 +734,7 @@ struct ChatPreview: View {
                                 }
                                 .padding(.horizontal, 10).padding(.vertical, 6)
                                 .background(RoundedRectangle(cornerRadius: 10)
-                                    .fill(m.isOutgoing ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12)))
+                                    .fill(m.isOutgoing ? AccentTheme.current.color.opacity(0.18) : Color.secondary.opacity(0.12)))
                                 if !m.isOutgoing { Spacer(minLength: 60) }
                             }
                             .id(m.id)

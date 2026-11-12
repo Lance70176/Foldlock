@@ -76,6 +76,8 @@ struct ChatItem: Identifiable, Equatable {
     var canBeDeletedOnlyForSelf: Bool = false
     /// D4：自毀計時（秒，0 = 關閉）
     var autoDeleteTime: Int = 0
+    /// M3：Telegram 指定的顏色編號（名稱、頭像、引用條）
+    var accentColorId: Int = -1
 }
 
 /// A10：某人在某聊天正在做的動作（輸入、傳照片…）
@@ -149,6 +151,8 @@ final class TelegramService: ObservableObject {
     @Published var pendingOpenChat: Int64?
     /// D4：秘密聊天狀態（secret chat id → 狀態、金鑰雜湊）
     @Published var secretChats: [Int: SecretChat] = [:]
+    /// H2：群組目前上線人數（打開聊天時 TDLib 才會推送）
+    @Published var onlineMembers: [Int64: Int] = [:]
     private var loadingLists = Set<ChatListKey>()
 
     /// 已下載完成的檔案：TDLib file id → 本機路徑（頭像、圖片）
@@ -239,7 +243,8 @@ final class TelegramService: ObservableObject {
                 isMarkedAsUnread: c.isMarkedAsUnread,
                 canBeDeletedForAllUsers: c.canBeDeletedForAllUsers,
                 canBeDeletedOnlyForSelf: c.canBeDeletedOnlyForSelf,
-                autoDeleteTime: c.messageAutoDeleteTime
+                autoDeleteTime: c.messageAutoDeleteTime,
+                accentColorId: c.accentColorId
             )
             applyPositions(c.positions, chatId: c.id)
 
@@ -367,6 +372,10 @@ final class TelegramService: ObservableObject {
             secretChats[u.secretChat.id] = u.secretChat
         case .updateChatMessageAutoDeleteTime(let u):
             chats[u.chatId]?.autoDeleteTime = u.messageAutoDeleteTime
+        case .updateChatAccentColors(let u):
+            chats[u.chatId]?.accentColorId = u.accentColorId
+        case .updateChatOnlineMemberCount(let u):
+            onlineMembers[u.chatId] = u.onlineMemberCount
 
         default:
             break
@@ -726,6 +735,16 @@ final class TelegramService: ObservableObject {
             let c = chats[s.chatId]
             return (s.chatId, c?.title ?? "?", c?.photo?.small)
         }
+    }
+
+    /// M3：對象色編號（0–6）。使用者看 User.accentColorId，頻道／群組身分看 Chat.accentColorId
+    func peerColorIndex(id: Int64) -> Int {
+        let accent = id > 0 ? users[id]?.accentColorId : chats[id]?.accentColorId
+        return PeerColor.index(accent: accent, id: id)
+    }
+
+    func peerColorIndex(of message: Message) -> Int {
+        peerColorIndex(id: senderKey(of: message))
     }
 
     /// 用來判斷連續訊息是不是同一個人發的

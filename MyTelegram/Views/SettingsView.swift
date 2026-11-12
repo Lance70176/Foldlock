@@ -17,7 +17,7 @@ struct SettingsView: View {
 /// 訊息文字大小（pt）：設定頁滑桿、⌘＋ ⌘－ ⌘0 共用
 enum ChatFontSize {
     static let key = "chat.fontSize"
-    static let `default`: Double = 14
+    static let `default`: Double = 15
     static let range: ClosedRange<Double> = 11...24
 
     static func clamp(_ v: Double) -> Double { min(max(v, range.lowerBound), range.upperBound) }
@@ -94,6 +94,9 @@ private struct GeneralSettingsView: View {
     @AppStorage(ChatFontSize.key) private var fontSize = ChatFontSize.default
     @AppStorage(AppearanceMode.key) private var appearance = AppearanceMode.system
     @AppStorage(UIScale.key) private var uiScale = UIScale.default
+    @AppStorage(MessageLayoutStyle.key) private var layoutStyle = MessageLayoutStyle.flat
+    @AppStorage(TimeFormat.key) private var use24h = true
+    @AppStorage(AccentTheme.key) private var accent = AccentTheme.green
     @AppStorage(ListDensity.key) private var density = ListDensity.standard
     @AppStorage(Autoplay.gifKey) private var autoGif = true
     @AppStorage(Autoplay.videoKey) private var autoVideo = true
@@ -126,6 +129,27 @@ private struct GeneralSettingsView: View {
                 Text(L("聊天列表密度"))
             } footer: {
                 Text(L("緊湊：小頭像、列距較小；寬鬆：大頭像、預覽顯示兩行。"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
+            Section {
+                Picker(L("訊息排版"), selection: $layoutStyle) {
+                    ForEach(MessageLayoutStyle.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Picker(L("主題色"), selection: $accent) {
+                    ForEach(AccentTheme.allCases) { a in
+                        Label { Text(a.label) } icon: {
+                            Image(systemName: "circle.fill").foregroundStyle(a.color)
+                        }
+                        .tag(a)
+                    }
+                }
+                Toggle(L("24 小時制時間"), isOn: $use24h)
+            } header: {
+                Text(L("聊天外觀"))
+            } footer: {
+                Text(L("扁平：跟官方桌面版一樣，頭像與名字在每串訊息開頭、時間在右側；泡泡：左右對話泡泡。"))
                     .font(.caption).foregroundStyle(.secondary)
             }
 

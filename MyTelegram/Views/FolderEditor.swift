@@ -161,8 +161,8 @@ struct FolderEditor: View {
                         .font(.system(size: 15))
                         .frame(width: 32, height: 32)
                         .background(RoundedRectangle(cornerRadius: 7)
-                            .fill(draft.icon == name ? Color.accentColor.opacity(0.25) : .clear))
-                        .foregroundStyle(draft.icon == name ? Color.accentColor : .secondary)
+                            .fill(draft.icon == name ? AccentTheme.current.color.opacity(0.25) : .clear))
+                        .foregroundStyle(draft.icon == name ? AccentTheme.current.color : .secondary)
                 }
                 .buttonStyle(.plain)
             }
@@ -224,7 +224,7 @@ struct ChatMultiPicker: View {
                 } label: {
                     HStack(spacing: 10) {
                         Image(systemName: on ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(on ? Color.accentColor : .secondary)
+                            .foregroundStyle(on ? AccentTheme.current.color : .secondary)
                         if telegram.isSavedMessages(chat.id) {
                             SavedMessagesAvatar(size: 28)
                         } else {

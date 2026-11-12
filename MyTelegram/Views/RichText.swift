@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SwiftUI
 import TDLibKit
@@ -49,7 +50,7 @@ enum RichText {
                 link(&attr, range, URL(string: "\(scheme)://uid/\(m.userId)"), outgoing: outgoing)
             case .textEntityTypeHashtag, .textEntityTypeCashtag, .textEntityTypeBotCommand:
                 // 不開連結，只上色
-                attr[range].foregroundColor = outgoing ? .white : .accentColor
+                attr[range].foregroundColor = outgoing ? .white : NSColor(AccentTheme.current.color)
             default:
                 break
             }

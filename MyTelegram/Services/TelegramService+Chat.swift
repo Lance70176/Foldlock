@@ -147,13 +147,20 @@ extension TelegramService {
             if case .userTypeBot? = users[p.userId]?.type { return L("機器人") }
             return statusText(userStatus[p.userId])
         case .chatTypeBasicGroup(let g):
-            return basicGroupMembers[g.basicGroupId].map { L("%d 位成員", $0) } ?? ""
+            guard let n = basicGroupMembers[g.basicGroupId] else { return "" }
+            return withOnline(L("%d 位成員", n), chatId: chatId)
         case .chatTypeSupergroup(let g):
             guard let n = supergroupMembers[g.supergroupId] else { return "" }
-            return g.isChannel ? L("%d 位訂閱者", n) : L("%d 位成員", n)
+            return g.isChannel ? L("%d 位訂閱者", n) : withOnline(L("%d 位成員", n), chatId: chatId)
         case .chatTypeSecret(let s):
             return statusText(userStatus[s.userId])
         }
+    }
+
+    /// H2：「8 位成員, 2 人在線上」
+    private func withOnline(_ base: String, chatId: Int64) -> String {
+        guard let online = onlineMembers[chatId], online > 0 else { return base }
+        return base + L("，%d 人在線上", online)
     }
 
     /// 個人資料頁也要用

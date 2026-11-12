@@ -8,6 +8,9 @@ struct MyTelegramApp: App {
     @StateObject private var lock = AppLockManager()
     @StateObject private var language = LanguageManager.shared
     @AppStorage(ChatFontSize.key) private var fontSize = ChatFontSize.default
+    /// L3／T2：主題色（換色時用 .id 讓畫面重建，各處的 AccentTheme.current 才會更新）
+    @AppStorage(AccentTheme.key) private var accent = AccentTheme.green
+    @AppStorage(TimeFormat.key) private var use24h = true
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
@@ -28,7 +31,8 @@ struct MyTelegramApp: App {
             .environmentObject(language)
             // 換語言或切換帳號 → 整個畫面重建（L() 文字、日期格式、聊天列表都換掉）
             .environment(\.locale, language.resolved.locale)
-            .id("\(language.resolved)|\(accounts.activeId)")
+            .tint(accent.color)
+            .id("\(language.resolved)|\(accounts.activeId)|\(accent.rawValue)|\(use24h)")
             .frame(minWidth: 820, minHeight: 520)
             // 上鎖時停止播放語音
             .onChange(of: lock.isLocked) { _, locked in if locked { VoicePlayer.shared.stop() } }
@@ -99,7 +103,8 @@ struct MyTelegramApp: App {
             .environmentObject(lock)
             .environmentObject(language)
             .environment(\.locale, language.resolved.locale)
-            .id(language.resolved)
+            .tint(accent.color)
+            .id("\(language.resolved)|\(accent.rawValue)|\(use24h)")
             .frame(minWidth: 480, minHeight: 420)
         }
         .windowToolbarStyle(.unified)
@@ -109,6 +114,7 @@ struct MyTelegramApp: App {
                 .environmentObject(lock)
                 .environmentObject(language)
                 .environment(\.locale, language.resolved.locale)
+                .tint(accent.color)
                 .id(language.resolved)
         }
     }

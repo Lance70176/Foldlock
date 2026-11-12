@@ -222,7 +222,7 @@ struct ChatBackgroundPicker: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 8))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 8)
-                                        .strokeBorder(style == s ? Color.accentColor : Color.secondary.opacity(0.3),
+                                        .strokeBorder(style == s ? AccentTheme.current.color : Color.secondary.opacity(0.3),
                                                       lineWidth: style == s ? 2.5 : 1)
                                 )
                             Text(s.label).font(.caption)

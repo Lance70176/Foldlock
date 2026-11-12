@@ -164,7 +164,7 @@ struct VoiceNoteView: View {
                     } else {
                         Image(systemName: isCurrent && player.isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(outgoing ? Color.accentColor : .white)
+                            .foregroundStyle(outgoing ? AccentTheme.current.color : .white)
                             .offset(x: isCurrent && player.isPlaying ? 0 : 1.5)
                     }
                 }
@@ -185,7 +185,7 @@ struct VoiceNoteView: View {
                     Text(timeLabel).font(.system(size: 11).monospacedDigit())
                         .foregroundStyle(outgoing ? AnyShapeStyle(.white.opacity(0.8)) : AnyShapeStyle(.secondary))
                     if !isListened && !outgoing {
-                        Circle().fill(Color.accentColor).frame(width: 6, height: 6)
+                        Circle().fill(AccentTheme.current.color).frame(width: 6, height: 6)
                     }
                     if isCurrent {
                         Button { player.cycleRate() } label: {

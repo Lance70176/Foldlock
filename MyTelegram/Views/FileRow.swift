@@ -45,7 +45,7 @@ struct FileRow: View {
     var body: some View {
         HStack(spacing: 10) {
             ZStack {
-                Circle().fill(outgoing ? AnyShapeStyle(.white.opacity(0.25)) : AnyShapeStyle(Color.accentColor))
+                Circle().fill(outgoing ? AnyShapeStyle(.white.opacity(0.25)) : AnyShapeStyle(AccentTheme.current.color))
                 if downloading {
                     if let progress {
                         Circle()
