@@ -52,8 +52,37 @@ enum IdleActivityMode: String, CaseIterable, Identifiable {
 @MainActor
 final class AppLockManager: ObservableObject {
     @Published private(set) var isLocked = false {
+        didSet {
+            updateCameraGuard()
+            if !isLocked { stopFaceUnlock(); lockedByCrowd = false }
+        }
+    }
+
+    // MARK: 臉部解鎖（自願開啟；照片可能騙過）
+
+    /// 開啟臉部解鎖（需先登錄臉孔）
+    @Published var faceUnlockEnabled: Bool {
+        didSet { defaults.set(faceUnlockEnabled, forKey: Keys.faceUnlock) }
+    }
+    /// 已登錄臉孔
+    @Published private(set) var faceEnrolled = FaceTemplateStore.isEnrolled
+    /// 嚴格度：門檻 = 登錄樣本平均距離 × 這個倍數（越小越嚴格）
+    @Published var faceStrictness: Double {
+        didSet { defaults.set(faceStrictness, forKey: Keys.faceStrictness) }
+    }
+    /// 鎖定畫面顯示的辨識狀態
+    @Published private(set) var faceStatus: String?
+    /// 正在設定頁登錄臉孔：暫停多人偵測，避免兩個鏡頭工作搶相機
+    @Published var enrollingFace = false {
         didSet { updateCameraGuard() }
     }
+    /// 因為偵測到兩人以上而上鎖：這種情況不允許臉部自動解鎖
+    private var lockedByCrowd = false
+    private let faceRecognizer = FaceRecognizer()
+    /// 正在跳的 Touch ID（臉部先認出時取消它）
+    private var biometricContext: LAContext?
+
+    var faceThreshold: Float { FaceTemplateStore.baseline * Float(faceStrictness) }
     @Published private(set) var passcodeKind: PasscodeKind?
     /// 是否設定了「自動登出密碼」：在鎖定畫面輸入它會看似正常解鎖，但同時登出 Telegram
     @Published private(set) var hasDuressPasscode = false
@@ -136,6 +165,8 @@ final class AppLockManager: ObservableObject {
         static let autoLock = "applock.autoLock"
         static let timeout = "applock.timeoutSeconds"
         static let activityMode = "applock.activityMode"
+        static let faceUnlock = "applock.faceUnlock"
+        static let faceStrictness = "applock.faceStrictness"
     }
 
     init() {
@@ -155,6 +186,8 @@ final class AppLockManager: ObservableObject {
             ?? .default
         cameraGuardEnabled = defaults.bool(forKey: Keys.cameraGuard)
         cameraEnhanced = defaults.object(forKey: Keys.cameraEnhanced) as? Bool ?? true
+        faceUnlockEnabled = defaults.bool(forKey: Keys.faceUnlock) && FaceTemplateStore.isEnrolled
+        faceStrictness = defaults.object(forKey: Keys.faceStrictness) as? Double ?? 1.3
         cameraGuard.detectBodies = cameraEnhanced
 
         // 啟用中 → 每次開 App 都先上鎖
@@ -165,7 +198,18 @@ final class AppLockManager: ObservableObject {
         cameraGuard.onFaceCount = { [weak self] n in self?.detectedFaces = n }
         cameraGuard.onMultipleFaces = { [weak self] in
             guard let self, self.isEnabled, !self.isLocked, Date() >= self.cameraGraceUntil else { return }
+            self.lockedByCrowd = true
             self.isLocked = true
+        }
+        faceRecognizer.onStatus = { [weak self] s in self?.faceStatus = s }
+        faceRecognizer.onMatch = { [weak self] in
+            guard let self, self.isLocked, !self.lockedByCrowd else { return }
+            self.biometricContext?.invalidate() // 收掉正在跳的 Touch ID 視窗
+            self.didUnlock()
+        }
+        // 切到背景就關鏡頭
+        NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.stopFaceUnlock() }
         }
         updateCameraGuard()
     }
@@ -185,7 +229,7 @@ final class AppLockManager: ObservableObject {
     /// 只有「App 鎖啟用 + 偵測開啟 + 未上鎖 + 有權限」時才開攝影機；上鎖時關閉攝影機
     private func updateCameraGuard() {
         cameraPermission = CameraGuard.permission
-        if isEnabled, cameraGuardEnabled, !isLocked, cameraPermission == .granted {
+        if isEnabled, cameraGuardEnabled, !isLocked, !enrollingFace, cameraPermission == .granted {
             cameraGuard.start()
         } else {
             cameraGuard.stop()
@@ -282,6 +326,7 @@ final class AppLockManager: ObservableObject {
             return .duress
         }
         failedAttempts += 1
+        stopFaceUnlock() // 輸錯過密碼後不再自動用臉解鎖
         if failedAttempts >= Self.maxAttemptsBeforeCooldown {
             // 每多一輪錯誤，冷卻時間加倍：30s, 60s, 120s…（上限 1 小時）
             let rounds = failedAttempts / Self.maxAttemptsBeforeCooldown
@@ -308,6 +353,8 @@ final class AppLockManager: ObservableObject {
         biometricInFlight = true
         defer { biometricInFlight = false }
         let ctx = LAContext()
+        biometricContext = ctx
+        defer { biometricContext = nil }
         ctx.localizedFallbackTitle = L("輸入密碼")
         do {
             let ok = try await ctx.evaluatePolicy(
@@ -318,6 +365,23 @@ final class AppLockManager: ObservableObject {
         } catch {
             // 使用者取消或失敗 → 留在鎖定畫面改用密碼
         }
+    }
+
+    /// 鎖定畫面出現、App 切回前景時呼叫：條件都符合才開鏡頭比對
+    func startFaceUnlockIfNeeded() {
+        guard isLocked, faceUnlockEnabled, faceEnrolled, !lockedByCrowd, failedAttempts == 0,
+              NSApp.isActive, CameraGuard.permission == .granted, FaceTemplateStore.baseline > 0 else { return }
+        faceRecognizer.start(threshold: faceThreshold)
+    }
+
+    func stopFaceUnlock() {
+        faceRecognizer.stop()
+    }
+
+    /// 設定頁登錄完成或刪除後更新狀態
+    func refreshFaceEnrollment() {
+        faceEnrolled = FaceTemplateStore.isEnrolled
+        if !faceEnrolled { faceUnlockEnabled = false }
     }
 
     private func didUnlock() {

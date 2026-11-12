@@ -299,7 +299,31 @@ struct MainView: View {
         selection = m.chatId
     }
 
+    /// 搜尋欄只放在聊天列表這一欄上方（資料夾欄從頂端一路到底，跟官方一樣）
     private var chatList: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField(L("搜尋 (⌘K)"), text: $search)
+                    .textFieldStyle(.plain)
+                    .focused($searchFocused)
+                    .onExitCommand { search = ""; searchFocused = false }
+                if !search.isEmpty {
+                    Button { search = "" } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(Capsule().fill(Color.chatSurface))
+            .overlay(Capsule().strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
+            .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 6)
+            chatListBody
+        }
+    }
+
+    private var chatListBody: some View {
         List {
             if search.isEmpty {
                 if list == .archive {
@@ -359,8 +383,6 @@ struct MainView: View {
                 }
             }
         }
-        .searchable(text: $search, placement: .sidebar, prompt: L("搜尋 (⌘K)"))
-        .searchFocused($searchFocused)
         .background {
             // L7：⌘K 跳到搜尋欄
             Button("") { searchFocused = true }

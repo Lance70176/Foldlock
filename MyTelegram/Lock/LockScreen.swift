@@ -41,6 +41,9 @@ struct LockScreen: View {
             }
             .font(.callout)
 
+            if let s = lock.faceStatus {
+                Label(s, systemImage: "faceid").font(.callout).foregroundStyle(.secondary)
+            }
             if lock.canUseBiometrics {
                 Button {
                     Task { await lock.unlockWithBiometrics() }
@@ -55,10 +58,12 @@ struct LockScreen: View {
         .background(.regularMaterial)
         .onReceive(tick) { now = $0 }
         .task {
-            // 上鎖時 App 在前景才自動跳 Touch ID；在背景就等使用者切回來再問
+            // 上鎖時 App 在前景才開始臉部辨識／自動跳 Touch ID；在背景就等使用者切回來
+            lock.startFaceUnlockIfNeeded()
             await lock.promptBiometricsIfNeeded()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            lock.startFaceUnlockIfNeeded()
             Task { await lock.promptBiometricsIfNeeded() }
         }
     }

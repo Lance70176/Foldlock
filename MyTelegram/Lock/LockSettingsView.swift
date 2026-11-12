@@ -7,6 +7,7 @@ struct LockSettingsView: View {
     @State private var showSetup = false
     @State private var showDuressSetup = false
     @State private var confirmRemove = false
+    @State private var showFaceEnroll = false
 
     var body: some View {
         Form {
@@ -94,12 +95,42 @@ struct LockSettingsView: View {
                 Text(L("解鎖"))
             }
             .disabled(!lock.hasPasscode)
+
+            Section {
+                Toggle(L("使用臉部解鎖"), isOn: $lock.faceUnlockEnabled)
+                    .disabled(!lock.faceEnrolled)
+                HStack {
+                    Button(lock.faceEnrolled ? L("重新登錄／測試…") : L("登錄臉孔…")) { showFaceEnroll = true }
+                    if lock.faceEnrolled {
+                        Button(L("刪除臉孔資料"), role: .destructive) {
+                            FaceTemplateStore.clear()
+                            lock.refreshFaceEnrollment()
+                        }
+                    }
+                }
+                if lock.faceEnrolled {
+                    HStack {
+                        Text(L("嚴格")).font(.caption)
+                        Slider(value: $lock.faceStrictness, in: 1.1...2.5)
+                        Text(L("寬鬆")).font(.caption)
+                    }
+                }
+            } header: {
+                Text(L("臉部解鎖"))
+            } footer: {
+                Text(L("鎖定時看著鏡頭，認出是你就自動解鎖（只在 MyTG 在前景時開鏡頭，最多 20 秒）。注意：Mac 鏡頭沒有深度感測，用你的照片可能也能解鎖；因「偵測到兩人以上」而上鎖、或輸錯過密碼時，一律要手動解鎖。只在本機比對，存的是特徵資料、不存照片。"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .disabled(!lock.isEnabled)
         }
         .formStyle(.grouped)
         // 固定高度：內容較長時可以捲動（原本依內容撐高，超過螢幕的部分會被裁掉）
         .frame(width: 500, height: 600)
         .sheet(isPresented: $showSetup) {
             PasscodeSetupView().environmentObject(lock)
+        }
+        .sheet(isPresented: $showFaceEnroll) {
+            FaceEnrollView().environmentObject(lock)
         }
         .sheet(isPresented: $showDuressSetup) {
             PasscodeSetupView(mode: .duress).environmentObject(lock)
