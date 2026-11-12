@@ -40,6 +40,7 @@ struct ChatView: View {
     @State private var forwarding: Message?
     /// 個人資料頁顯示的使用者
     @State private var profileUser: ProfileTarget?
+    @State private var showGroupInfo = false
 
     struct ProfileTarget: Identifiable { let id: Int64 }
 
@@ -177,7 +178,18 @@ struct ChatView: View {
                     }
                     .help(L("查看資訊"))
                 }
+            } else if telegram.isGroupOrChannel(chat) {
+                // B3：群組／頻道資訊面板
+                ToolbarItem(placement: .primaryAction) {
+                    Button { showGroupInfo = true } label: {
+                        Image(systemName: "info.circle")
+                    }
+                    .help(telegram.isChannel(chat) ? L("頻道資訊") : L("群組資訊"))
+                }
             }
+        }
+        .sheet(isPresented: $showGroupInfo) {
+            GroupInfoView(chatId: chat.id, onSearch: { if !searching { toggleSearch() } })
         }
         .sheet(item: $forwarding) { m in
             ForwardPicker(message: m)
