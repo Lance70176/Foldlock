@@ -728,7 +728,27 @@ final class TelegramService: ObservableObject {
     }
 
     /// 訊息發送者的頭像資訊（用來畫圓形頭像）
+    /// 儲存的訊息裡轉傳進來的訊息：當成原作者發的（跟官方「我的收藏」一樣顯示原作者頭像、名字）
+    func savedOrigin(of message: Message) -> (id: Int64, title: String, photo: File?)? {
+        guard isSavedMessages(message.chatId), let info = message.forwardInfo else { return nil }
+        switch info.origin {
+        case .messageOriginUser(let o):
+            let u = users[o.senderUserId]
+            let name = u.map { [$0.firstName, $0.lastName].filter { !$0.isEmpty }.joined(separator: " ") } ?? "…"
+            return (o.senderUserId, name, u?.profilePhoto?.small)
+        case .messageOriginHiddenUser(let o):
+            return (Int64(o.senderName.unicodeScalars.reduce(0) { $0 &+ Int($1.value) }), o.senderName, nil)
+        case .messageOriginChat(let o):
+            let c = chats[o.senderChatId]
+            return (o.senderChatId, c?.title ?? "…", c?.photo?.small)
+        case .messageOriginChannel(let o):
+            let c = chats[o.chatId]
+            return (o.chatId, c?.title ?? "…", c?.photo?.small)
+        }
+    }
+
     func senderAvatar(of message: Message) -> (id: Int64, title: String, photo: File?) {
+        if let o = savedOrigin(of: message) { return o }
         switch message.senderId {
         case .messageSenderUser(let s):
             let u = users[s.userId]
@@ -758,6 +778,7 @@ final class TelegramService: ObservableObject {
     }
 
     func senderKey(of message: Message) -> Int64 {
+        if let o = savedOrigin(of: message) { return o.id }
         switch message.senderId {
         case .messageSenderUser(let s): return s.userId
         case .messageSenderChat(let s): return s.chatId

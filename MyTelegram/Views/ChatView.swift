@@ -437,7 +437,7 @@ struct ChatView: View {
                                 message: m,
                                 senderName: telegram.senderAvatar(of: m).title,
                                 nameColor: telegram.peerColorIndex(of: m),
-                                isGroup: chat.id < 0,
+                                isGroup: chat.id < 0 || telegram.isSavedMessages(chat.id),
                                 status: telegram.outgoingStatus(of: m),
                                 firstOfRun: isFirstOfRun(i),
                                 lastOfRun: isLastOfRun(i + row.album.count - 1),
@@ -1361,7 +1361,9 @@ private struct Bubble: View {
             }
         }
     }
-    private var outgoing: Bool { message.isOutgoing }
+    /// 儲存的訊息裡轉傳進來的：顯示成原作者發的（左側、不用主題色泡泡、不再標「轉傳自」）
+    private var asOriginal: Bool { telegram.savedOrigin(of: message) != nil }
+    private var outgoing: Bool { message.isOutgoing && !asOriginal }
     /// 文字是否畫在主題色泡泡上（白字）：只有泡泡模式的自己訊息
     private var onAccent: Bool { outgoing && !flat }
     private var nameStyle: Color { PeerColor.name(nameColor, dark: scheme == .dark) }
@@ -1567,28 +1569,28 @@ private struct Bubble: View {
     }
 
     /// 轉傳來源：名字（使用者、群組、頻道；隱藏帳號用對方設定的名字）
-    private var forwardOrigin: (name: String, open: (() -> Void)?)? {
+    private var forwardOrigin: (name: String, avatarId: Int64, photo: ChatPhotoInfo?, userPhoto: ProfilePhoto?, open: (() -> Void)?)? {
         guard let info = message.forwardInfo else { return nil }
         switch info.origin {
         case .messageOriginUser(let o):
             let u = telegram.users[o.senderUserId]
             if u == nil { Task { await telegram.loadUser(o.senderUserId) } }
             let name = u.map { [$0.firstName, $0.lastName].filter { !$0.isEmpty }.joined(separator: " ") } ?? "…"
-            return (name, { Task { await telegram.openUser(o.senderUserId) } })
+            return (name, o.senderUserId, nil, u?.profilePhoto, { Task { await telegram.openUser(o.senderUserId) } })
         case .messageOriginHiddenUser(let o):
-            return (o.senderName, nil)
+            return (o.senderName, Int64(o.senderName.unicodeScalars.reduce(0) { $0 &+ Int($1.value) }), nil, nil, nil)
         case .messageOriginChat(let o):
             if telegram.chats[o.senderChatId] == nil { Task { await telegram.loadChat(o.senderChatId) } }
             let title = telegram.chats[o.senderChatId]?.title ?? "…"
             let name = o.authorSignature.isEmpty ? title : "\(title)（\(o.authorSignature)）"
-            return (name, {
+            return (name, o.senderChatId, telegram.chats[o.senderChatId]?.photo, nil, {
                 NotificationCenter.default.post(name: .openChat, object: nil, userInfo: ["chatId": o.senderChatId])
             })
         case .messageOriginChannel(let o):
             if telegram.chats[o.chatId] == nil { Task { await telegram.loadChat(o.chatId) } }
             let title = telegram.chats[o.chatId]?.title ?? "…"
             let name = o.authorSignature.isEmpty ? title : "\(title)（\(o.authorSignature)）"
-            return (name, {
+            return (name, o.chatId, telegram.chats[o.chatId]?.photo, nil, {
                 NotificationCenter.default.post(name: .openChat, object: nil,
                                                 userInfo: ["chatId": o.chatId, "messageId": o.messageId])
             })
@@ -1598,11 +1600,15 @@ private struct Bubble: View {
     /// 「轉傳自 某某」：放在引用條上面；點名字打開來源
     @ViewBuilder
     private var forwardHeader: some View {
-        if let o = forwardOrigin {
+        if !asOriginal, let o = forwardOrigin {
             let style: AnyShapeStyle = onAccent ? AnyShapeStyle(Color.white.opacity(0.9)) : AnyShapeStyle(AccentTheme.current.color)
             HStack(spacing: 4) {
                 Image(systemName: "arrowshape.turn.up.right.fill").font(.system(size: 10))
                 Text(L("轉傳自")).font(.system(size: 12))
+                Avatar(title: o.name, id: o.avatarId,
+                       photo: o.userPhoto?.small ?? o.photo?.small,
+                       minithumbnail: o.userPhoto?.minithumbnail ?? o.photo?.minithumbnail, size: 16)
+                    .padding(.horizontal, 1)
                 Text(o.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
             }
             .foregroundStyle(style)
