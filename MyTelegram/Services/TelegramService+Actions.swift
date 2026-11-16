@@ -121,6 +121,15 @@ extension TelegramService {
         (try? await client.getGroupsInCommon(limit: 50, offsetChatId: 0, userId: userId))?.chatIds ?? []
     }
 
+    private static var requestedChats = Set<Int64>()
+
+    /// 不在聊天列表裡的聊天（例如轉傳來源頻道）：getChat 會讓 TDLib 送 updateNewChat，名字就有了
+    func loadChat(_ chatId: Int64) async {
+        guard chats[chatId] == nil, !Self.requestedChats.contains(chatId) else { return }
+        Self.requestedChats.insert(chatId)
+        _ = try? await client.getChat(chatId: chatId)
+    }
+
     /// 拿不到 users 快取時補抓
     func loadUser(_ userId: Int64) async {
         guard users[userId] == nil, let u = try? await client.getUser(userId: userId) else { return }

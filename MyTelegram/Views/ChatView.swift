@@ -1566,9 +1566,56 @@ private struct Bubble: View {
         }
     }
 
+    /// 轉傳來源：名字（使用者、群組、頻道；隱藏帳號用對方設定的名字）
+    private var forwardOrigin: (name: String, open: (() -> Void)?)? {
+        guard let info = message.forwardInfo else { return nil }
+        switch info.origin {
+        case .messageOriginUser(let o):
+            let u = telegram.users[o.senderUserId]
+            if u == nil { Task { await telegram.loadUser(o.senderUserId) } }
+            let name = u.map { [$0.firstName, $0.lastName].filter { !$0.isEmpty }.joined(separator: " ") } ?? "…"
+            return (name, { Task { await telegram.openUser(o.senderUserId) } })
+        case .messageOriginHiddenUser(let o):
+            return (o.senderName, nil)
+        case .messageOriginChat(let o):
+            if telegram.chats[o.senderChatId] == nil { Task { await telegram.loadChat(o.senderChatId) } }
+            let title = telegram.chats[o.senderChatId]?.title ?? "…"
+            let name = o.authorSignature.isEmpty ? title : "\(title)（\(o.authorSignature)）"
+            return (name, {
+                NotificationCenter.default.post(name: .openChat, object: nil, userInfo: ["chatId": o.senderChatId])
+            })
+        case .messageOriginChannel(let o):
+            if telegram.chats[o.chatId] == nil { Task { await telegram.loadChat(o.chatId) } }
+            let title = telegram.chats[o.chatId]?.title ?? "…"
+            let name = o.authorSignature.isEmpty ? title : "\(title)（\(o.authorSignature)）"
+            return (name, {
+                NotificationCenter.default.post(name: .openChat, object: nil,
+                                                userInfo: ["chatId": o.chatId, "messageId": o.messageId])
+            })
+        }
+    }
+
+    /// 「轉傳自 某某」：放在引用條上面；點名字打開來源
+    @ViewBuilder
+    private var forwardHeader: some View {
+        if let o = forwardOrigin {
+            let style: AnyShapeStyle = onAccent ? AnyShapeStyle(Color.white.opacity(0.9)) : AnyShapeStyle(AccentTheme.current.color)
+            HStack(spacing: 4) {
+                Image(systemName: "arrowshape.turn.up.right.fill").font(.system(size: 10))
+                Text(L("轉傳自")).font(.system(size: 12))
+                Text(o.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+            }
+            .foregroundStyle(style)
+            .contentShape(Rectangle())
+            .onTapGesture { o.open?() }
+            .help(o.open == nil ? "" : L("打開來源"))
+        }
+    }
+
     /// M5：引用條用被引用者的顏色；被引用的是照片／影片時顯示小縮圖；點一下跳到原訊息（X1）
     @ViewBuilder
     private var replyHeader: some View {
+        forwardHeader
         if let reply {
             let color = PeerColor.name(reply.colorIndex, dark: scheme == .dark)
             HStack(spacing: 6) {
