@@ -45,10 +45,12 @@ struct MyTelegramApp: App {
         }
         .windowToolbarStyle(.unified)
         .commands {
-            CommandGroup(after: .appSettings) {
-                Button(L("立即鎖定")) { lock.lockNow() }
-                    .keyboardShortcut("l", modifiers: .command)
-                    .disabled(!lock.isEnabled || lock.isLocked)
+            if AppLockManager.featureEnabled {
+                CommandGroup(after: .appSettings) {
+                    Button(L("立即鎖定")) { lock.lockNow() }
+                        .keyboardShortcut("l", modifiers: .command)
+                        .disabled(!lock.isEnabled || lock.isLocked)
+                }
             }
             // D3：帳號選單（⌃1～⌃5 切換）
             CommandMenu(L("帳號")) {

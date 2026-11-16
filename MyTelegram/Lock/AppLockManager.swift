@@ -51,6 +51,10 @@ enum IdleActivityMode: String, CaseIterable, Identifiable {
 /// 解鎖可用 Touch ID 或自訂密碼。
 @MainActor
 final class AppLockManager: ObservableObject {
+    /// 總開關：false = 整個 App 鎖功能先關閉（不上鎖、不開鏡頭、不監聽輸入、設定頁隱藏）。
+    /// 已存的密碼、臉孔資料與設定都保留，改回 true 重新編譯就恢復。
+    static let featureEnabled = false
+
     @Published private(set) var isLocked = false {
         didSet {
             updateCameraGuard()
@@ -178,7 +182,7 @@ final class AppLockManager: ObservableObject {
         } else {
             PasscodeStore.remove(.duress)
         }
-        isEnabled = kind != nil && defaults.bool(forKey: Keys.enabled)
+        isEnabled = Self.featureEnabled && kind != nil && defaults.bool(forKey: Keys.enabled)
         useBiometrics = defaults.object(forKey: Keys.biometrics) as? Bool ?? true
         autoLockEnabled = defaults.object(forKey: Keys.autoLock) as? Bool ?? true
         timeout = AutoLockTimeout(rawValue: defaults.integer(forKey: Keys.timeout)) ?? .default
@@ -192,6 +196,8 @@ final class AppLockManager: ObservableObject {
 
         // 啟用中 → 每次開 App 都先上鎖
         isLocked = isEnabled
+        // 功能關閉：不啟動計時、輸入監聽、鏡頭
+        guard Self.featureEnabled else { return }
         startTimer()
         startInputMonitor()
 

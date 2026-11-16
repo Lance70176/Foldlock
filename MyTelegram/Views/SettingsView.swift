@@ -7,8 +7,10 @@ struct SettingsView: View {
         TabView {
             GeneralSettingsView()
                 .tabItem { Label(L("一般"), systemImage: "gearshape") }
-            LockSettingsView()
-                .tabItem { Label(L("App 鎖"), systemImage: "lock") }
+            if AppLockManager.featureEnabled {
+                LockSettingsView()
+                    .tabItem { Label(L("App 鎖"), systemImage: "lock") }
+            }
         }
         .frame(width: 520)
     }
