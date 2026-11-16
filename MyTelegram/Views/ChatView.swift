@@ -36,6 +36,10 @@ struct ChatView: View {
     @State private var draftBeforeEdit = ""
     @State private var deleting: Message?
     @State private var deleteProps: MessageProperties?
+    /// 多選模式：勾選的訊息 id（nil = 沒在多選）
+    @State private var selectedIds: Set<Int64>?
+    @State private var showSelectionForward = false
+
     // @提及：輸入框打 @ 時跳出的成員清單
     @State private var mentionResults: [User] = []
     @State private var mentionIndex = 0
@@ -224,6 +228,8 @@ struct ChatView: View {
                 Text(secret.map { if case .secretChatStateClosed = $0.state { return L("這個秘密聊天已經結束。") } else { return L("等待對方上線…") } } ?? L("等待對方上線…"))
                     .font(.callout).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity).padding(14)
+            } else if let sel = selectedIds {
+                selectionBar(sel)
             } else {
                 if let e = editing {
                     editBar(e)
@@ -419,6 +425,14 @@ struct ChatView: View {
                         VStack(spacing: 6) {
                             if needsDateHeader(i) { DateSeparator(date: m.dateValue) }
                             if m.id == firstUnreadId { UnreadSeparator() }
+                            HStack(spacing: 8) {
+                            if let sel = selectedIds {
+                                let on = row.album.allSatisfy { sel.contains($0.id) }
+                                Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                                    .font(.system(size: 20))
+                                    .foregroundStyle(on ? AnyShapeStyle(AccentTheme.current.color) : AnyShapeStyle(.tertiary))
+                                    .padding(.leading, 6)
+                            }
                             Bubble(
                                 message: m,
                                 senderName: telegram.senderAvatar(of: m).title,
@@ -439,12 +453,23 @@ struct ChatView: View {
                                 onOpenPhoto: { viewingPhoto = $0 },
                                 onEdit: m.isOutgoing && Self.isText(m) ? { beginEdit(m) } : nil,
                                 onDelete: { beginDelete(m) },
+                                onSelect: { selectedIds = Set(row.album.map(\.id)) },
                                 onAvatarTap: { avatarTapped(m) }
                             )
+                            }
+                            // 多選中：點整列就是勾選／取消，不觸發連結、圖片
+                            .overlay {
+                                if selectedIds != nil {
+                                    Color.clear.contentShape(Rectangle())
+                                        .onTapGesture { toggleSelected(row.album) }
+                                }
+                            }
                         }
                         .background(
                             RoundedRectangle(cornerRadius: 10)
-                                .fill(AccentTheme.current.color.opacity(highlighted == m.id ? 0.18 : 0))
+                                .fill(AccentTheme.current.color.opacity(
+                                    highlighted == m.id ? 0.18
+                                        : (selectedIds?.contains(m.id) == true ? 0.10 : 0)))
                         )
                         .id(m.id)
                     }
@@ -891,6 +916,47 @@ struct ChatView: View {
             || !(pendingForward?.isEmpty ?? true)
     }
 
+    // MARK: - 多選
+
+    private func toggleSelected(_ album: [Message]) {
+        guard var sel = selectedIds else { return }
+        let ids = album.map(\.id)
+        if ids.allSatisfy({ sel.contains($0) }) { ids.forEach { sel.remove($0) } } else { sel.formUnion(ids) }
+        selectedIds = sel
+    }
+
+    private func selectionBar(_ sel: Set<Int64>) -> some View {
+        HStack(spacing: 12) {
+            Button(L("取消")) { selectedIds = nil }
+                .keyboardShortcut(viewingPhoto == nil ? KeyboardShortcut(.escape, modifiers: []) : nil)
+            Spacer()
+            Text(L("已選取 %@ 則訊息", "\(sel.count)")).font(.callout).foregroundStyle(.secondary)
+            Spacer()
+            Button {
+                showSelectionForward = true
+            } label: {
+                Label(L("轉傳"), systemImage: "arrowshape.turn.up.right")
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(sel.isEmpty)
+            .popover(isPresented: $showSelectionForward, arrowEdge: .top) {
+                ForwardChatList(
+                    onPick: { id in
+                        let ms = items.filter { sel.contains($0.id) }
+                        showSelectionForward = false
+                        selectedIds = nil
+                        telegram.startForward(ms, to: id)
+                    },
+                    onBack: { showSelectionForward = false }
+                )
+                .frame(width: 320, height: 420)
+                .environmentObject(telegram)
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 50)
+    }
+
     // MARK: - 轉傳列
 
     private var pendingForward: [Message]? { telegram.pendingForward[chat.id] }
@@ -1236,6 +1302,7 @@ private struct Bubble: View {
     /// 自己的文字訊息才有
     let onEdit: (() -> Void)?
     let onDelete: () -> Void
+    let onSelect: () -> Void
     /// 點頭像（開個人資料）
     let onAvatarTap: () -> Void
 
@@ -1436,7 +1503,7 @@ private struct Bubble: View {
     private var menu: some View {
         MessageMenu(
             message: message, copyText: copyText,
-            onReply: onReply, onEdit: onEdit, onDelete: onDelete,
+            onReply: onReply, onEdit: onEdit, onDelete: onDelete, onSelect: onSelect,
             dismiss: { showMenu = false }
         )
     }

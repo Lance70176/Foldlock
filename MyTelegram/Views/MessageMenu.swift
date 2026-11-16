@@ -44,6 +44,8 @@ struct MessageMenu: View {
     let onReply: () -> Void
     let onEdit: (() -> Void)?
     let onDelete: () -> Void
+    /// 進入多選模式（從這則開始勾）
+    let onSelect: () -> Void
     let dismiss: () -> Void
 
     @State private var reactions: [String] = []
@@ -109,6 +111,7 @@ struct MessageMenu: View {
                 if props?.canBeForwarded ?? true {
                     item(L("轉傳"), "arrowshape.turn.up.right", submenu: true) { choosingForward = true }
                 }
+                item(L("選取"), "checkmark.circle") { onSelect() }
                 Divider().padding(.vertical, 4)
                 item(L("刪除"), "trash", destructive: true) { onDelete() }
             }
