@@ -51,6 +51,10 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
                     let acct = "→ " + accounts.displayName(service.accountId)
                     content.subtitle = content.subtitle.isEmpty ? acct : content.subtitle + "  " + acct
                 }
+                // 聊天頭像顯示在通知右側（跟官方一樣）；還沒下載就先請 TDLib 下載，下一則就有
+                if !service.isSavedMessages(u.chatId), let a = Self.avatarAttachment(service: service, chatId: u.chatId) {
+                    content.attachments = [a]
+                }
             }
             content.sound = n.isSilent ? nil : .default
             content.threadIdentifier = "\(u.chatId)"
@@ -64,6 +68,20 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     }
 
     private static func identifier(_ id: Int) -> String { "tdlib-notification-\(id)" }
+
+    /// 系統會把附件檔「搬走」，所以先複製一份到暫存資料夾再交出去
+    private static func avatarAttachment(service: TelegramService, chatId: Int64) -> UNNotificationAttachment? {
+        let file = service.chats[chatId]?.photo?.small
+        guard let path = service.localPath(for: file) else {
+            service.download(file)
+            return nil
+        }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("MyTG-notif", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let copy = dir.appendingPathComponent(UUID().uuidString + ".jpg")
+        guard (try? FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: copy)) != nil else { return nil }
+        return try? UNNotificationAttachment(identifier: "avatar", url: copy, options: nil)
+    }
 
     // MARK: - UNUserNotificationCenterDelegate
 
