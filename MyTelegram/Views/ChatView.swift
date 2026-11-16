@@ -36,8 +36,13 @@ struct ChatView: View {
     @State private var draftBeforeEdit = ""
     @State private var deleting: Message?
     @State private var deleteProps: MessageProperties?
-    /// 轉傳中的訊息（開選擇聊天視窗）
-    @State private var forwarding: Message?
+    // @提及：輸入框打 @ 時跳出的成員清單
+    @State private var mentionResults: [User] = []
+    @State private var mentionIndex = 0
+    @State private var mentionTask: Task<Void, Never>?
+    /// 選過、沒有 username 的人：送出時把名字標成提及連結
+    @State private var nameMentions: [NameMention] = []
+    struct NameMention { let name: String; let userId: Int64 }
     /// 個人資料頁顯示的使用者
     @State private var profileUser: ProfileTarget?
     @State private var showGroupInfo = false
@@ -220,8 +225,15 @@ struct ChatView: View {
                     .font(.callout).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity).padding(14)
             } else {
-                if let e = editing { editBar(e) } else if let r = replyingTo { replyBar(r) }
+                if let e = editing {
+                    editBar(e)
+                } else if let f = pendingForward, !f.isEmpty {
+                    forwardBar(f)
+                } else if let r = replyingTo {
+                    replyBar(r)
+                }
                 if !attachments.isEmpty { attachmentTray }
+                if !mentionResults.isEmpty { mentionList }
                 composer
             }
         }
@@ -340,9 +352,6 @@ struct ChatView: View {
         .sheet(isPresented: $showGroupInfo) {
             GroupInfoView(chatId: chat.id, onSearch: { if !searching { toggleSearch() } })
         }
-        .sheet(item: $forwarding) { m in
-            ForwardPicker(message: m)
-        }
         .sheet(item: $profileUser) { target in
             UserProfileView(userId: target.id)
         }
@@ -382,7 +391,10 @@ struct ChatView: View {
                 .opacity(0)
                 .allowsHitTesting(false)
         }
-        .onChange(of: draft) { _, new in draftChanged(new) }
+        .onChange(of: draft) { _, new in
+            draftChanged(new)
+            updateMentions(new)
+        }
         .onDisappear {
             removePasteMonitor()
             draftSaveTask?.cancel()
@@ -427,7 +439,6 @@ struct ChatView: View {
                                 onOpenPhoto: { viewingPhoto = $0 },
                                 onEdit: m.isOutgoing && Self.isText(m) ? { beginEdit(m) } : nil,
                                 onDelete: { beginDelete(m) },
-                                onForward: { forwarding = m },
                                 onAvatarTap: { avatarTapped(m) }
                             )
                         }
@@ -815,7 +826,22 @@ struct ChatView: View {
                 .lineLimit(1...6)
                 .focused($composerFocused)
                 // Shift＋Enter／Option＋Enter：在游標處換行；單按 Enter 才送出
+                .onKeyPress(keys: [.upArrow, .downArrow, .tab, .escape], phases: .down) { press in
+                    // @提及清單開著時：↑↓ 選、Tab 帶入、Esc 關
+                    guard !mentionResults.isEmpty else { return .ignored }
+                    switch press.key {
+                    case .upArrow: mentionIndex = max(0, mentionIndex - 1)
+                    case .downArrow: mentionIndex = min(mentionResults.count - 1, mentionIndex + 1)
+                    case .tab: pickMention(mentionResults[min(mentionIndex, mentionResults.count - 1)])
+                    default: mentionResults = []
+                    }
+                    return .handled
+                }
                 .onKeyPress(keys: [.return], phases: .down) { press in
+                    if !mentionResults.isEmpty, press.modifiers.isEmpty {
+                        pickMention(mentionResults[min(mentionIndex, mentionResults.count - 1)])
+                        return .handled
+                    }
                     guard press.modifiers.contains(.shift) || press.modifiers.contains(.option) else { return .ignored }
                     NSApp.sendAction(#selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)), to: nil, from: nil)
                     return .handled
@@ -862,6 +888,148 @@ struct ChatView: View {
 
     private var canSend: Bool {
         !attachments.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !(pendingForward?.isEmpty ?? true)
+    }
+
+    // MARK: - 轉傳列
+
+    private var pendingForward: [Message]? { telegram.pendingForward[chat.id] }
+
+    private func forwardBar(_ ms: [Message]) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "arrowshape.turn.up.right.fill").foregroundStyle(.tint)
+            RoundedRectangle(cornerRadius: 1.5).fill(.tint).frame(width: 3)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(L("轉傳 %@ 則訊息", "\(ms.count)")).font(.caption.bold()).foregroundStyle(.tint)
+                if let m = ms.first {
+                    Text("\(displayName(of: m))：\(m.content.previewText)")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer()
+            Button {
+                telegram.pendingForward[chat.id] = nil
+            } label: {
+                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+            }
+            .buttonStyle(.borderless)
+            .keyboardShortcut(viewingPhoto == nil && mentionResults.isEmpty ? KeyboardShortcut(.escape, modifiers: []) : nil)
+            .help(L("取消轉傳"))
+        }
+        .frame(height: 34)
+        .padding(.horizontal, 12).padding(.top, 8)
+        .onAppear { composerFocused = true }
+    }
+
+    // MARK: - @提及
+
+    /// 只有群組（不含頻道）能 @ 成員
+    private var canMention: Bool {
+        switch chat.type {
+        case .chatTypeBasicGroup?: return true
+        case .chatTypeSupergroup(let g)?: return !g.isChannel
+        default: return false
+        }
+    }
+
+    /// 輸入框最後是「@字」（@ 前面是開頭或空白）→ 回傳 @ 後面的字
+    static func mentionQuery(in text: String) -> String? {
+        guard let at = text.lastIndex(of: "@") else { return nil }
+        if at != text.startIndex, !text[text.index(before: at)].isWhitespace { return nil }
+        let q = text[text.index(after: at)...]
+        guard q.count <= 32, !q.contains(where: { $0.isWhitespace }) else { return nil }
+        return String(q)
+    }
+
+    private func updateMentions(_ text: String) {
+        mentionTask?.cancel()
+        if text.isEmpty { nameMentions = [] }
+        guard canMention, editing == nil, let q = Self.mentionQuery(in: text) else {
+            mentionResults = []
+            return
+        }
+        mentionTask = Task {
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+            let found = await telegram.mentionCandidates(chatId: chat.id, query: q)
+            guard !Task.isCancelled else { return }
+            mentionResults = found
+            mentionIndex = 0
+        }
+    }
+
+    private static func fullName(_ u: User) -> String {
+        [u.firstName, u.lastName].filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    /// 帶入：有 username 用 @username；沒有就放名字，送出時標成提及連結
+    private func pickMention(_ u: User) {
+        guard let at = draft.lastIndex(of: "@") else { return }
+        let head = String(draft[..<at])
+        if let un = u.usernames?.activeUsernames.first {
+            draft = head + "@\(un) "
+        } else {
+            let name = Self.fullName(u)
+            draft = head + name + " "
+            nameMentions.append(NameMention(name: name, userId: u.id))
+        }
+        mentionTask?.cancel()
+        mentionResults = []
+        composerFocused = true
+    }
+
+    /// 送出前把選過的名字轉成 mentionName 標記（UTF-16 位置）
+    private func mentionEntities(in text: String) -> [TextEntity] {
+        var used: [Range<String.Index>] = []
+        var out: [TextEntity] = []
+        for m in nameMentions where !m.name.isEmpty {
+            var from = text.startIndex
+            while let r = text.range(of: m.name, range: from..<text.endIndex) {
+                if !used.contains(where: { $0.overlaps(r) }) {
+                    used.append(r)
+                    out.append(TextEntity(
+                        length: m.name.utf16.count,
+                        offset: text.utf16.distance(from: text.startIndex, to: r.lowerBound),
+                        type: .textEntityTypeMentionName(TextEntityTypeMentionName(userId: m.userId))
+                    ))
+                    break
+                }
+                from = r.upperBound
+            }
+        }
+        return out.sorted { $0.offset < $1.offset }
+    }
+
+    private var mentionList: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(Array(mentionResults.enumerated()), id: \.element.id) { i, u in
+                        Button { pickMention(u) } label: {
+                            HStack(spacing: 10) {
+                                Avatar(title: Self.fullName(u), id: u.id, photo: u.profilePhoto?.small,
+                                       minithumbnail: u.profilePhoto?.minithumbnail, size: 28)
+                                Text(Self.fullName(u)).lineLimit(1)
+                                if let un = u.usernames?.activeUsernames.first {
+                                    Text("@" + un).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                Spacer()
+                            }
+                            .padding(.horizontal, 14).padding(.vertical, 5)
+                            .background(i == mentionIndex ? AccentTheme.current.color.opacity(0.15) : .clear)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .id(u.id)
+                    }
+                }
+            }
+            .frame(height: min(CGFloat(mentionResults.count) * 38, 228))
+            .onChange(of: mentionIndex) { _, i in
+                if mentionResults.indices.contains(i) { proxy.scrollTo(mentionResults[i].id) }
+            }
+        }
+        .overlay(alignment: .top) { Divider() }
     }
 
     private func send() {
@@ -873,19 +1041,26 @@ struct ChatView: View {
             return
         }
         guard canSend else { return }
-        let text = draft
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let entities = mentionEntities(in: text)
         let files = attachments
         let replyId = replyingTo?.id
+        let forwards = pendingForward ?? []
         draft = ""
         attachments = []
         replyingTo = nil
+        nameMentions = []
+        mentionResults = []
+        telegram.pendingForward[chat.id] = nil
         lock.noteActivity() // 有傳出訊息 → 自動上鎖重新計時
         Task {
+            // 先送附註文字，再送轉傳的訊息（跟官方一樣）
             if files.isEmpty {
-                await telegram.send(text: text, to: chat.id, replyTo: replyId)
+                await telegram.send(text: text, to: chat.id, replyTo: replyId, entities: entities)
             } else {
                 await telegram.sendFiles(files, caption: text, to: chat.id, replyTo: replyId)
             }
+            if !forwards.isEmpty { await telegram.forward(forwards, to: chat.id) }
         }
     }
 
@@ -1061,7 +1236,6 @@ private struct Bubble: View {
     /// 自己的文字訊息才有
     let onEdit: (() -> Void)?
     let onDelete: () -> Void
-    let onForward: () -> Void
     /// 點頭像（開個人資料）
     let onAvatarTap: () -> Void
 
@@ -1262,7 +1436,7 @@ private struct Bubble: View {
     private var menu: some View {
         MessageMenu(
             message: message, copyText: copyText,
-            onReply: onReply, onEdit: onEdit, onForward: onForward, onDelete: onDelete,
+            onReply: onReply, onEdit: onEdit, onDelete: onDelete,
             dismiss: { showMenu = false }
         )
     }

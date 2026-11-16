@@ -43,14 +43,30 @@ struct MessageMenu: View {
     let copyText: String
     let onReply: () -> Void
     let onEdit: (() -> Void)?
-    let onForward: () -> Void
     let onDelete: () -> Void
     let dismiss: () -> Void
 
     @State private var reactions: [String] = []
     @State private var props: MessageProperties?
+    /// 按了「轉傳」：選單換成聊天清單
+    @State private var choosingForward = false
 
     var body: some View {
+        if choosingForward {
+            ForwardChatList(
+                onPick: { id in
+                    dismiss()
+                    telegram.startForward([message], to: id)
+                },
+                onBack: { choosingForward = false }
+            )
+            .frame(width: 320, height: 420)
+        } else {
+            mainMenu
+        }
+    }
+
+    private var mainMenu: some View {
         VStack(alignment: .leading, spacing: 0) {
             // 表情列
             HStack(spacing: 2) {
@@ -91,7 +107,7 @@ struct MessageMenu: View {
                     }
                 }
                 if props?.canBeForwarded ?? true {
-                    item(L("轉傳"), "arrowshape.turn.up.right") { onForward() }
+                    item(L("轉傳"), "arrowshape.turn.up.right", submenu: true) { choosingForward = true }
                 }
                 Divider().padding(.vertical, 4)
                 item(L("刪除"), "trash", destructive: true) { onDelete() }
@@ -115,12 +131,16 @@ struct MessageMenu: View {
     }
 
     private func item(_ title: String, _ icon: String, enabled: Bool = true, destructive: Bool = false,
-                      action: @escaping () -> Void) -> some View {
+                      submenu: Bool = false, action: @escaping () -> Void) -> some View {
         Button {
-            dismiss()
+            if !submenu { dismiss() }
             action()
         } label: {
-            Label(title, systemImage: icon)
+            HStack {
+                Label(title, systemImage: icon)
+                Spacer()
+                if submenu { Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary) }
+            }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 10).padding(.vertical, 6)
                 .contentShape(Rectangle())
@@ -222,52 +242,55 @@ struct ReactionChips: View {
     }
 }
 
-// MARK: - 轉傳：選擇目標聊天
+// MARK: - 轉傳：選擇目標聊天（右鍵選單裡換頁顯示）
 
-struct ForwardPicker: View {
+struct ForwardChatList: View {
     @EnvironmentObject private var telegram: TelegramService
-    @Environment(\.dismiss) private var dismiss
-    let message: Message
+    let onPick: (Int64) -> Void
+    let onBack: () -> Void
     @State private var search = ""
-
-    private var chats: [ChatItem] {
-        let all = telegram.sortedChats(in: .main)
-        guard !search.isEmpty else { return all }
-        return all.filter { $0.title.localizedCaseInsensitiveContains(search) }
-    }
+    @FocusState private var focused: Bool
 
     var body: some View {
+        let chats = telegram.forwardTargets(matching: search)
         VStack(spacing: 0) {
-            HStack {
-                Text(L("轉傳到…")).font(.headline)
-                Spacer()
-                Button(L("取消")) { dismiss() }.keyboardShortcut(.cancelAction)
-            }
-            .padding(14)
-            TextField(L("搜尋聊天"), text: $search)
-                .textFieldStyle(.roundedBorder)
-                .padding(.horizontal, 14).padding(.bottom, 8)
-            List(chats) { chat in
-                Button {
-                    Task { await telegram.forward(message, to: chat.id) }
-                    dismiss()
-                } label: {
-                    HStack(spacing: 10) {
-                        if telegram.isSavedMessages(chat.id) {
-                            SavedMessagesAvatar(size: 32)
-                        } else {
-                            Avatar(title: chat.title, id: chat.id, photo: chat.photo?.small,
-                                   minithumbnail: chat.photo?.minithumbnail, size: 32)
-                        }
-                        Text(telegram.isSavedMessages(chat.id) ? L("儲存的訊息") : chat.title).lineLimit(1)
-                        Spacer()
-                    }
-                    .contentShape(Rectangle())
+            HStack(spacing: 6) {
+                Button(action: onBack) {
+                    Image(systemName: "chevron.left").frame(width: 22, height: 22).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.borderless)
+                .help(L("返回"))
+                TextField(L("搜尋聊天"), text: $search)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($focused)
+                    .onSubmit { if let c = chats.first { onPick(c.id) } }
+            }
+            .padding(8)
+            Divider()
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(chats) { chat in
+                        Button { onPick(chat.id) } label: {
+                            HStack(spacing: 10) {
+                                if telegram.isSavedMessages(chat.id) {
+                                    SavedMessagesAvatar(size: 26)
+                                } else {
+                                    Avatar(title: chat.title, id: chat.id, photo: chat.photo?.small,
+                                           minithumbnail: chat.photo?.minithumbnail, size: 26)
+                                }
+                                Text(telegram.isSavedMessages(chat.id) ? L("儲存的訊息") : chat.title).lineLimit(1)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 8).padding(.vertical, 5)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(MenuRowStyle(destructive: false))
+                    }
+                }
+                .padding(6)
             }
         }
-        .frame(width: 380, height: 520)
+        .onAppear { focused = true }
     }
 }
 

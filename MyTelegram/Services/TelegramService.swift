@@ -131,6 +131,8 @@ final class TelegramService: ObservableObject {
     @Published var pinnedVersion: [Int64: Int] = [:]
     // A14：打開聊天後要跳到哪一則（全域搜尋結果點進去）
     @Published var pendingJump: [Int64: Int64] = [:]
+    /// 轉傳草稿：選好對話後先掛在那個聊天的輸入框上方，按送出才真的轉傳
+    @Published var pendingForward: [Int64: [Message]] = [:]
 
     private let manager: TDLibClientManager
     private(set) var client: TDLibClient!
@@ -639,14 +641,15 @@ final class TelegramService: ObservableObject {
     }
 
     /// 傳送文字；replyTo 有值時作為「回覆」那則訊息送出
-    func send(text: String, to chatId: Int64, replyTo: Int64? = nil) async {
+    /// entities 的位置以「已去頭尾空白」的文字計算（呼叫端要先 trim）
+    func send(text: String, to chatId: Int64, replyTo: Int64? = nil, entities: [TextEntity] = []) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let content = InputMessageContent.inputMessageText(
             InputMessageText(
                 clearDraft: true,
                 linkPreviewOptions: nil,
-                text: FormattedText(entities: [], text: trimmed)
+                text: FormattedText(entities: trimmed == text ? entities : [], text: trimmed)
             )
         )
         let reply = replyTo.map {

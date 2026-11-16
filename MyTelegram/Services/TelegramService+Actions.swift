@@ -63,13 +63,51 @@ extension TelegramService {
         } catch { report(error) }
     }
 
-    func forward(_ m: Message, to chatId: Int64) async {
-        do {
-            _ = try await client.forwardMessages(
-                chatId: chatId, fromChatId: m.chatId, messageIds: [m.id], options: nil,
-                removeCaption: false, sendCopy: false, topicId: nil
-            )
-        } catch { report(error) }
+    /// 選好轉傳對象：跳到那個聊天，訊息掛在輸入框上方等送出
+    func startForward(_ ms: [Message], to chatId: Int64) {
+        pendingForward[chatId] = ms
+        NotificationCenter.default.post(name: .openChat, object: nil, userInfo: ["chatId": chatId])
+    }
+
+    /// 真的轉傳（同一個來源聊天的訊息一次送）
+    func forward(_ ms: [Message], to chatId: Int64) async {
+        let groups = Dictionary(grouping: ms, by: \.chatId)
+        for (from, list) in groups {
+            do {
+                _ = try await client.forwardMessages(
+                    chatId: chatId, fromChatId: from, messageIds: list.map(\.id).sorted(), options: nil,
+                    removeCaption: false, sendCopy: false, topicId: nil
+                )
+            } catch { report(error) }
+        }
+    }
+
+    /// 可以轉傳過去的聊天（秘密聊天不行）；「儲存的訊息」排第一
+    func forwardTargets(matching search: String) -> [ChatItem] {
+        var all = sortedChats(in: .main).filter {
+            if case .chatTypeSecret? = $0.type { return false }
+            return true
+        }
+        if let i = all.firstIndex(where: { isSavedMessages($0.id) }) { all.insert(all.remove(at: i), at: 0) }
+        guard !search.isEmpty else { return all }
+        return all.filter { (isSavedMessages($0.id) ? L("儲存的訊息") : $0.title).localizedCaseInsensitiveContains(search) }
+    }
+
+    // MARK: - @提及
+
+    /// 群組裡可以 @ 的成員（不含自己）
+    func mentionCandidates(chatId: Int64, query: String) async -> [User] {
+        guard let r = try? await client.searchChatMembers(
+            chatId: chatId, filter: .chatMembersFilterMention(ChatMembersFilterMention(topicId: nil)),
+            limit: 20, query: query
+        ) else { return [] }
+        var out: [User] = []
+        for m in r.members {
+            guard case .messageSenderUser(let s) = m.memberId, s.userId != me?.id else { continue }
+            if users[s.userId] == nil { await loadUser(s.userId) }
+            if let u = users[s.userId] { out.append(u) }
+        }
+        return out
     }
 
     // MARK: - 個人資料頁
