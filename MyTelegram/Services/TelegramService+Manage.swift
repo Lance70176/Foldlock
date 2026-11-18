@@ -48,6 +48,12 @@ extension TelegramService {
         }
     }
 
+    /// 全部標示為已讀：這個列表（全部／封存／某個資料夾）裡有未讀、@提及或「標示為未讀」的聊天
+    func markAllRead(in list: ChatListKey) async {
+        let targets = sortedChats(in: list).filter { $0.unreadCount > 0 || $0.unreadMentionCount > 0 || $0.isMarkedAsUnread }
+        for c in targets { await markChatRead(c.id) }
+    }
+
     func markChatUnread(_ chatId: Int64) async {
         do {
             _ = try await client.toggleChatIsMarkedAsUnread(chatId: chatId, isMarkedAsUnread: true)

@@ -247,6 +247,9 @@ struct MainView: View {
         } label: {
             Label(L("加入到資料夾…"), systemImage: "folder.badge.plus")
         }
+        Button { Task { await telegram.markAllRead(in: currentList) } } label: {
+            Label(L("全部標示為已讀"), systemImage: "checkmark.message.fill")
+        }
         Divider()
         Button { confirmClear = chat } label: {
             Label(L("清除聊天紀錄"), systemImage: "xmark.circle")
@@ -453,7 +456,9 @@ private struct FolderRail: View {
                     .buttonStyle(.plain)
                     .help(item.name)
                     .contextMenu {
+                        Button(L("全部標示為已讀")) { Task { await telegram.markAllRead(in: item.key) } }
                         if case .folder(let id) = item.key {
+                            Divider()
                             Button(L("編輯資料夾…")) { onEdit(id) }
                             Button(L("往上移")) { Task { await telegram.moveFolder(id, by: -1) } }
                                 .disabled(telegram.folders.first?.id == id)
