@@ -54,7 +54,7 @@ cd ~/projects/mac_app/Foldlock && git pull && bash scripts/install-local.sh
 ```
 
 `install-local.sh` 在本機編 Release（arm64）→ 用鑰匙圈裡的 Apple Development 憑證簽章 →
-裝到 `/Applications/Foldlock.app` 並開啟。改名前的 `MyTG.app`／`MyTelegram.app` 會先備份到 `~/<名稱>-previous.app` 再移除。
+裝到 `/Applications/Foldlock.app` 並開啟。改名前的 `MyTG.app`／`MyTelegram.app` 會先備份到 `~/.foldlock-backups/<名稱>-previous.app` 再移除（放隱藏資料夾，避免多份同 bundle id 的 App 被系統登記，造成通知圖示變空白）。
 bundle id 仍是 `com.friday.MyTelegram`，所以登入資料、Keychain、攝影機權限、AppGate 保護都會沿用。
 
 ### 從 Mac mini 遠端裝到筆電（舊做法）
