@@ -41,7 +41,7 @@ open MyTelegram.xcodeproj
 第一次：
 
 ```bash
-mkdir -p ~/projects/case && cd ~/projects/case
+mkdir -p ~/projects/mac_app && cd ~/projects/mac_app
 git clone git@github.com:Lance70176/Foldlock.git
 cd Foldlock
 bash scripts/install-local.sh
@@ -50,7 +50,7 @@ bash scripts/install-local.sh
 之後每次更新：
 
 ```bash
-cd ~/projects/case/Foldlock && git pull && bash scripts/install-local.sh
+cd ~/projects/mac_app/Foldlock && git pull && bash scripts/install-local.sh
 ```
 
 `install-local.sh` 在本機編 Release（arm64）→ 用鑰匙圈裡的 Apple Development 憑證簽章 →
