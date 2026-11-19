@@ -179,7 +179,7 @@ enum L10nTable {
         "登錄臉孔…": "Enroll Face…",
         "刪除臉孔資料": "Delete Face Data",
         "嚴格": "Strict",
-        "鎖定時看著鏡頭，認出是你就自動解鎖（只在 MyTG 在前景時開鏡頭，最多 20 秒）。注意：Mac 鏡頭沒有深度感測，用你的照片可能也能解鎖；因「偵測到兩人以上」而上鎖、或輸錯過密碼時，一律要手動解鎖。只在本機比對，存的是特徵資料、不存照片。": "When locked, look at the camera and MyTG unlocks if it recognizes you (camera runs only while MyTG is in front, up to 20 seconds). Note: Mac cameras have no depth sensing, so a photo of you may also unlock it. If the app locked because two or more people were detected, or after a wrong passcode, you must unlock manually. Matching happens on this Mac; only face features are stored, not photos.",
+        "鎖定時看著鏡頭，認出是你就自動解鎖（只在 Foldlock 在前景時開鏡頭，最多 20 秒）。注意：Mac 鏡頭沒有深度感測，用你的照片可能也能解鎖；因「偵測到兩人以上」而上鎖、或輸錯過密碼時，一律要手動解鎖。只在本機比對，存的是特徵資料、不存照片。": "When locked, look at the camera and Foldlock unlocks if it recognizes you (camera runs only while Foldlock is in front, up to 20 seconds). Note: Mac cameras have no depth sensing, so a photo of you may also unlock it. If the app locked because two or more people were detected, or after a wrong passcode, you must unlock manually. Matching happens on this Mac; only face features are stored, not photos.",
         "訊息排版": "Message Layout",
         "主題色": "Accent Color",
         "24 小時制時間": "24-Hour Time",
@@ -292,12 +292,12 @@ enum L10nTable {
         "置頂了一則訊息": "pinned a message",
         "（不支援的訊息類型）": "(Unsupported message type)",
         // 鎖定畫面
-        "MyTG 已鎖定": "MyTG Is Locked",
+        "Foldlock 已鎖定": "Foldlock Is Locked",
         "輸入密碼解鎖": "Enter your passcode to unlock",
         "使用 Touch ID": "Use Touch ID",
         "密碼錯誤，再錯 %d 次將暫時停用": "Wrong passcode. %d more attempts before a temporary lockout",
         "錯誤次數過多，請於 %d 秒後再試": "Too many attempts. Try again in %d seconds",
-        "解鎖 MyTG": "unlock MyTG",
+        "解鎖 Foldlock": "unlock Foldlock",
         "輸入密碼": "Enter Passcode",
         // 密碼設定
         "4 位數字": "4 digits",
@@ -335,8 +335,8 @@ enum L10nTable {
         "變更…": "Change…",
         "移除": "Remove",
         "設定自動登出密碼…": "Set Logout Passcode…",
-        "在鎖定畫面輸入這組密碼，畫面會像正常解鎖，但同時登出 MyTG 並刪除本機訊息資料，回到登入頁。只會登出這台 Mac 上的 MyTG，不影響手機或其他裝置。位數與主密碼相同。":
-            "Entering this passcode on the lock screen looks like a normal unlock, but logs MyTG out and deletes local message data, returning to the sign-in screen. Only MyTG on this Mac is logged out; your phone and other devices are not affected. It uses the same number of digits as the main passcode.",
+        "在鎖定畫面輸入這組密碼，畫面會像正常解鎖，但同時登出 Foldlock 並刪除本機訊息資料，回到登入頁。只會登出這台 Mac 上的 Foldlock，不影響手機或其他裝置。位數與主密碼相同。":
+            "Entering this passcode on the lock screen looks like a normal unlock, but logs Foldlock out and deletes local message data, returning to the sign-in screen. Only Foldlock on this Mac is logged out; your phone and other devices are not affected. It uses the same number of digits as the main passcode.",
         "自動鎖定": "Auto-Lock",
         "閒置時自動鎖定": "Lock automatically when idle",
         "閒置多久後鎖定": "Lock after",
@@ -344,10 +344,10 @@ enum L10nTable {
         "只算傳送訊息": "Sending messages only",
         "任何操作（鍵盤、滑鼠、捲動）": "Any input (keyboard, mouse, scrolling)",
         "超過設定時間沒有傳出訊息就會上鎖。關閉自動鎖定後，開啟 App 與按 ⌘L 仍會上鎖。":
-            "Locks when no message has been sent for the set time. With auto-lock off, MyTG still locks at launch and with ⌘L.",
+            "Locks when no message has been sent for the set time. With auto-lock off, Foldlock still locks at launch and with ⌘L.",
         "超過設定時間沒有任何操作就會上鎖。關閉自動鎖定後，開啟 App 與按 ⌘L 仍會上鎖。":
-            "Locks when there has been no input for the set time. With auto-lock off, MyTG still locks at launch and with ⌘L.",
-        "已關閉閒置自動鎖定。開啟 App 與按 ⌘L 仍會上鎖。": "Idle auto-lock is off. MyTG still locks at launch and with ⌘L.",
+            "Locks when there has been no input for the set time. With auto-lock off, Foldlock still locks at launch and with ⌘L.",
+        "已關閉閒置自動鎖定。開啟 App 與按 ⌘L 仍會上鎖。": "Idle auto-lock is off. Foldlock still locks at launch and with ⌘L.",
         "5 分鐘": "5 minutes",
         "20 分鐘": "20 minutes",
         "1 小時": "1 hour",
@@ -610,7 +610,7 @@ enum L10nTable {
         "登錄臉孔…": "顔を登録…",
         "刪除臉孔資料": "顔データを削除",
         "嚴格": "厳しく",
-        "鎖定時看著鏡頭，認出是你就自動解鎖（只在 MyTG 在前景時開鏡頭，最多 20 秒）。注意：Mac 鏡頭沒有深度感測，用你的照片可能也能解鎖；因「偵測到兩人以上」而上鎖、或輸錯過密碼時，一律要手動解鎖。只在本機比對，存的是特徵資料、不存照片。": "ロック中にカメラを見ると、あなたと認識した場合に自動で解除します（MyTG が前面にあるときだけ、最大 20 秒カメラを使用）。注意：Mac のカメラには深度センサーがないため、あなたの写真でも解除される可能性があります。「2 人以上を検出」してロックした場合やパスコードを間違えた後は、必ず手動で解除が必要です。照合はこの Mac 内で行い、保存するのは顔の特徴データのみで写真は保存しません。",
+        "鎖定時看著鏡頭，認出是你就自動解鎖（只在 Foldlock 在前景時開鏡頭，最多 20 秒）。注意：Mac 鏡頭沒有深度感測，用你的照片可能也能解鎖；因「偵測到兩人以上」而上鎖、或輸錯過密碼時，一律要手動解鎖。只在本機比對，存的是特徵資料、不存照片。": "ロック中にカメラを見ると、あなたと認識した場合に自動で解除します（Foldlock が前面にあるときだけ、最大 20 秒カメラを使用）。注意：Mac のカメラには深度センサーがないため、あなたの写真でも解除される可能性があります。「2 人以上を検出」してロックした場合やパスコードを間違えた後は、必ず手動で解除が必要です。照合はこの Mac 内で行い、保存するのは顔の特徴データのみで写真は保存しません。",
         "訊息排版": "メッセージのレイアウト",
         "主題色": "アクセントカラー",
         "24 小時制時間": "24 時間表示",
@@ -723,12 +723,12 @@ enum L10nTable {
         "置頂了一則訊息": "がメッセージをピン留めしました",
         "（不支援的訊息類型）": "（未対応のメッセージ）",
         // ロック画面
-        "MyTG 已鎖定": "MyTG はロックされています",
+        "Foldlock 已鎖定": "Foldlock はロックされています",
         "輸入密碼解鎖": "パスコードを入力してロック解除",
         "使用 Touch ID": "Touch ID を使用",
         "密碼錯誤，再錯 %d 次將暫時停用": "パスコードが違います。あと %d 回間違えると一時的に使用できなくなります",
         "錯誤次數過多，請於 %d 秒後再試": "試行回数が多すぎます。%d 秒後にもう一度お試しください",
-        "解鎖 MyTG": "MyTG のロックを解除",
+        "解鎖 Foldlock": "Foldlock のロックを解除",
         "輸入密碼": "パスコードを入力",
         // パスコード設定
         "4 位數字": "4 桁の数字",
@@ -766,8 +766,8 @@ enum L10nTable {
         "變更…": "変更…",
         "移除": "削除",
         "設定自動登出密碼…": "ログアウト用パスコードを設定…",
-        "在鎖定畫面輸入這組密碼，畫面會像正常解鎖，但同時登出 MyTG 並刪除本機訊息資料，回到登入頁。只會登出這台 Mac 上的 MyTG，不影響手機或其他裝置。位數與主密碼相同。":
-            "ロック画面でこのパスコードを入力すると、通常どおりロック解除されたように見えますが、同時に MyTG からログアウトしてこの Mac のメッセージデータを削除し、ログイン画面に戻ります。ログアウトするのはこの Mac の MyTG だけで、スマートフォンや他の端末には影響しません。桁数はメインのパスコードと同じです。",
+        "在鎖定畫面輸入這組密碼，畫面會像正常解鎖，但同時登出 Foldlock 並刪除本機訊息資料，回到登入頁。只會登出這台 Mac 上的 Foldlock，不影響手機或其他裝置。位數與主密碼相同。":
+            "ロック画面でこのパスコードを入力すると、通常どおりロック解除されたように見えますが、同時に Foldlock からログアウトしてこの Mac のメッセージデータを削除し、ログイン画面に戻ります。ログアウトするのはこの Mac の Foldlock だけで、スマートフォンや他の端末には影響しません。桁数はメインのパスコードと同じです。",
         "自動鎖定": "自動ロック",
         "閒置時自動鎖定": "操作がないときに自動ロック",
         "閒置多久後鎖定": "ロックまでの時間",

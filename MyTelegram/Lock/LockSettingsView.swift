@@ -41,7 +41,7 @@ struct LockSettingsView: View {
             } header: {
                 Text(L("自動登出密碼"))
             } footer: {
-                Text(L("在鎖定畫面輸入這組密碼，畫面會像正常解鎖，但同時登出 MyTG 並刪除本機訊息資料，回到登入頁。只會登出這台 Mac 上的 MyTG，不影響手機或其他裝置。位數與主密碼相同。"))
+                Text(L("在鎖定畫面輸入這組密碼，畫面會像正常解鎖，但同時登出 Foldlock 並刪除本機訊息資料，回到登入頁。只會登出這台 Mac 上的 Foldlock，不影響手機或其他裝置。位數與主密碼相同。"))
                     .font(.caption).foregroundStyle(.secondary)
             }
             .disabled(!lock.isEnabled)
@@ -118,7 +118,7 @@ struct LockSettingsView: View {
             } header: {
                 Text(L("臉部解鎖"))
             } footer: {
-                Text(L("鎖定時看著鏡頭，認出是你就自動解鎖（只在 MyTG 在前景時開鏡頭，最多 20 秒）。注意：Mac 鏡頭沒有深度感測，用你的照片可能也能解鎖；因「偵測到兩人以上」而上鎖、或輸錯過密碼時，一律要手動解鎖。只在本機比對，存的是特徵資料、不存照片。"))
+                Text(L("鎖定時看著鏡頭，認出是你就自動解鎖（只在 Foldlock 在前景時開鏡頭，最多 20 秒）。注意：Mac 鏡頭沒有深度感測，用你的照片可能也能解鎖；因「偵測到兩人以上」而上鎖、或輸錯過密碼時，一律要手動解鎖。只在本機比對，存的是特徵資料、不存照片。"))
                     .font(.caption).foregroundStyle(.secondary)
             }
             .disabled(!lock.isEnabled)

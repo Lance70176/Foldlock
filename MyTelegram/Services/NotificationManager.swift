@@ -30,15 +30,15 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
             let hide = service.shouldHideNotificationContent()
             if service.isSecret(u.chatId) {
                 // D4：秘密聊天一律不透露內容
-                content.title = "MyTG"
+                content.title = "Foldlock"
                 content.body = L("你有一則新的秘密訊息")
             } else if hide {
                 // App 鎖鎖定中：不透露是誰、說了什麼
-                content.title = "MyTG"
+                content.title = "Foldlock"
                 content.body = L("你有一則新訊息")
             } else {
                 let chatTitle = service.isSavedMessages(u.chatId)
-                    ? L("儲存的訊息") : (service.chats[u.chatId]?.title ?? "MyTG")
+                    ? L("儲存的訊息") : (service.chats[u.chatId]?.title ?? "Foldlock")
                 content.title = chatTitle
                 // 群組：副標題放發送者
                 if u.chatId < 0 {

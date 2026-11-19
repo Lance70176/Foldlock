@@ -21,7 +21,7 @@ struct LockScreen: View {
             Image(systemName: "lock.fill")
                 .font(.system(size: 44))
                 .foregroundStyle(.secondary)
-            Text(L("MyTG 已鎖定")).font(.title2.bold())
+            Text(L("Foldlock 已鎖定")).font(.title2.bold())
 
             if let kind = lock.passcodeKind {
                 Text(L("輸入密碼解鎖")).foregroundStyle(.secondary)

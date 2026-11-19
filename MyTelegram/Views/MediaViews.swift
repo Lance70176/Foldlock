@@ -569,7 +569,7 @@ struct PhotoViewer: View {
         let src = URL(fileURLWithPath: path)
         let panel = NSSavePanel()
         let ext = src.pathExtension.isEmpty ? "jpg" : src.pathExtension
-        panel.nameFieldStringValue = "MyTG-\(message?.id ?? 0).\(ext)"
+        panel.nameFieldStringValue = "Foldlock-\(message?.id ?? 0).\(ext)"
         panel.canCreateDirectories = true
         if panel.runModal() == .OK, let dest = panel.url {
             try? FileManager.default.removeItem(at: dest)

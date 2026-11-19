@@ -348,7 +348,7 @@ final class AppLockManager: ObservableObject {
     private var biometricInFlight = false
 
     /// 自動跳 Touch ID：只有「已上鎖＋App 在前景＋沒有正在問」時才問。
-    /// App 在背景時上鎖不會跳系統視窗，等使用者切回 MyTG 才問。
+    /// App 在背景時上鎖不會跳系統視窗，等使用者切回 Foldlock 才問。
     func promptBiometricsIfNeeded() async {
         guard isLocked, canUseBiometrics, !biometricInFlight, NSApp.isActive else { return }
         await unlockWithBiometrics()
@@ -365,7 +365,7 @@ final class AppLockManager: ObservableObject {
         do {
             let ok = try await ctx.evaluatePolicy(
                 .deviceOwnerAuthenticationWithBiometrics,
-                localizedReason: L("解鎖 MyTG")
+                localizedReason: L("解鎖 Foldlock")
             )
             if ok { didUnlock() }
         } catch {

@@ -12,7 +12,7 @@ struct LoginView: View {
             Image(systemName: "paperplane.circle.fill")
                 .font(.system(size: 72))
                 .foregroundStyle(.tint)
-            Text("MyTG").font(.largeTitle.bold())
+            Text("Foldlock").font(.largeTitle.bold())
 
             Group {
                 switch telegram.authStep {
