@@ -57,10 +57,11 @@ done
 for old in /Applications/MyTelegram.app /Applications/MyTG.app /Applications/$APP_NAME.app; do
   if [ -d "$old" ]; then
     base=$(basename "$old" .app)
-    rm -rf ~/"$base-previous.app"
-    ditto "$old" ~/"$base-previous.app"
+    mkdir -p ~/.foldlock-backups
+    rm -rf ~/.foldlock-backups/"$base-previous.app"
+    ditto "$old" ~/.foldlock-backups/"$base-previous.app"
     rm -rf "$old"
-    echo "macbook: backed up $old -> ~/$base-previous.app"
+    echo "macbook: backed up $old -> ~/.foldlock-backups/$base-previous.app"
   fi
 done
 rm -rf ~/MyTelegram-staged.app ~/MyTG-staged.app

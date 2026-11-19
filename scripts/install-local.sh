@@ -2,7 +2,7 @@
 # 在「這台 Mac」編譯 Foldlock（Release、arm64）、用 Apple Development 憑證簽章，安裝到 /Applications/Foldlock.app 並開啟。
 # 用法（在專案資料夾）：git pull && bash scripts/install-local.sh
 #
-# 會自動移除改名前的 /Applications/MyTG.app、MyTelegram.app（先備份到 ~/<名稱>-previous.app）。
+# 會自動移除改名前的 /Applications/MyTG.app、MyTelegram.app（先備份到 ~/.foldlock-backups/<名稱>-previous.app；隱藏資料夾不會被 Spotlight／LaunchServices 登記，避免通知圖示抓錯）。
 # bundle id 一直是 com.friday.MyTelegram，所以登入資料、Keychain、攝影機權限、AppGate 保護都沿用。
 set -euo pipefail
 WT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -59,20 +59,33 @@ done
 for old in /Applications/MyTelegram.app /Applications/MyTG.app /Applications/$APP_NAME.app; do
   if [ -d "$old" ]; then
     base=$(basename "$old" .app)
-    rm -rf ~/"$base-previous.app"
-    ditto "$old" ~/"$base-previous.app"
+    mkdir -p ~/.foldlock-backups
+    rm -rf ~/.foldlock-backups/"$base-previous.app"
+    ditto "$old" ~/.foldlock-backups/"$base-previous.app"
     rm -rf "$old"
-    echo "backed up $old -> ~/$base-previous.app"
+    echo "backed up $old -> ~/.foldlock-backups/$base-previous.app"
   fi
 done
 ditto "$STAGE" /Applications/$APP_NAME.app
 xattr -cr /Applications/$APP_NAME.app
 codesign --verify --deep --strict /Applications/$APP_NAME.app
 
-# 換 App 後 Dock 圖示快取會空白：重新登記並重開 Dock
+# 同一個 bundle id 的其他副本（build 產物、stage、舊的 ~/…-previous.app 備份、垃圾桶裡的舊版）
+# 都會被 LaunchServices 登記；通知中心用 bundle id 找圖示時可能挑到讀不到的那份 → 通知圖示變空白。
+# 只保留 /Applications 這份的登記（只取消登記，不刪檔）
+LSREG=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" "/Applications/$APP_NAME.app/Contents/Info.plist")
+"$LSREG" -dump 2>/dev/null \
+  | awk -v id="$BUNDLE_ID" '/^path:/{sub(/^path: +/,""); sub(/ \(0x[0-9a-f]+\)$/,""); p=$0}
+                            $1=="identifier:" && $2==id {print p}' \
+  | sort -u | { grep -vx "/Applications/$APP_NAME.app" || true; } \
+  | while IFS= read -r p; do "$LSREG" -u "$p" 2>/dev/null || true; done
+
+# 換 App 後 Dock／通知圖示快取會空白：重新登記並重開 Dock、通知中心
 touch /Applications/$APP_NAME.app
-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f /Applications/$APP_NAME.app
+"$LSREG" -f /Applications/$APP_NAME.app
 killall Dock 2>/dev/null || true
+killall usernoted NotificationCenter 2>/dev/null || true
 
 open /Applications/$APP_NAME.app
 echo "done: /Applications/$APP_NAME.app（如果被 AppGate 藏起來，點選單列鎖頭解鎖）"
