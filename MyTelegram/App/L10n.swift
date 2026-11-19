@@ -517,6 +517,23 @@ enum L10nTable {
         "介面大小": "Interface Size",
         "放大聊天列表、資料夾欄、名稱與時間等介面元素；訊息內文請用下方的「訊息文字大小」。":
             "Scales the chat list, folder bar, names and times. Use “Message Text Size” below for message text.",
+        "建立群組": "New Group",
+        "建立秘密聊天": "New Secret Chat",
+        "建立頻道": "New Channel",
+        "新增": "New",
+        "建立": "Create",
+        "搜尋聯絡人": "Search contacts",
+        "搜尋聯絡人以加入": "Search contacts to add",
+        "訂閱者（已選 %d，可不選）": "Subscribers (%d selected, optional)",
+        "成員（已選 %d，可不選）": "Members (%d selected, optional)",
+        "設定頭像": "Set photo",
+        "移除頭像": "Remove photo",
+        "頻道名稱": "Channel name",
+        "群組名稱": "Group name",
+        "簡介（選填）": "Description (optional)",
+        "沒有聯絡人": "No contacts",
+        "找不到符合的聯絡人": "No matching contacts",
+        "有 %d 位成員因隱私設定無法直接加入，可改傳邀請連結給他們。": "%d member(s) couldn't be added due to their privacy settings. Send them an invite link instead.",
     ]
 
     // MARK: 日本語
@@ -948,5 +965,22 @@ enum L10nTable {
         "介面大小": "インターフェースのサイズ",
         "放大聊天列表、資料夾欄、名稱與時間等介面元素；訊息內文請用下方的「訊息文字大小」。":
             "チャット一覧、フォルダバー、名前や時刻などを拡大します。メッセージ本文は下の「メッセージの文字サイズ」で調整してください。",
+        "建立群組": "新規グループ",
+        "建立秘密聊天": "新規シークレットチャット",
+        "建立頻道": "新規チャンネル",
+        "新增": "新規作成",
+        "建立": "作成",
+        "搜尋聯絡人": "連絡先を検索",
+        "搜尋聯絡人以加入": "追加する連絡先を検索",
+        "訂閱者（已選 %d，可不選）": "購読者（%d 人選択・任意）",
+        "成員（已選 %d，可不選）": "メンバー（%d 人選択・任意）",
+        "設定頭像": "写真を設定",
+        "移除頭像": "写真を削除",
+        "頻道名稱": "チャンネル名",
+        "群組名稱": "グループ名",
+        "簡介（選填）": "説明（任意）",
+        "沒有聯絡人": "連絡先がありません",
+        "找不到符合的聯絡人": "一致する連絡先がありません",
+        "有 %d 位成員因隱私設定無法直接加入，可改傳邀請連結給他們。": "%d 人はプライバシー設定のため追加できませんでした。招待リンクを送ってください。",
     ]
 }

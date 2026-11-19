@@ -24,6 +24,8 @@ struct MainView: View {
     /// 新增／編輯資料夾
     @State private var editingFolder: FolderEditTarget?
     @State private var confirmDeleteFolder: ChatFolderInfo?
+    /// 新增群組／秘密聊天／頻道
+    @State private var creating: NewChatKind?
 
     private var visibleChats: [ChatItem] {
         // 搜尋時一律從「全部」找，比較符合直覺
@@ -136,6 +138,9 @@ struct MainView: View {
         .onChange(of: search) { _, q in runGlobalSearch(q) }
         .sheet(item: $editingFolder) { target in
             FolderEditor(target: target)
+        }
+        .sheet(item: $creating) { kind in
+            NewChatSheet(kind: kind)
         }
         .confirmationDialog(
             L("刪除資料夾「%@」？", confirmDeleteFolder?.name.text.text ?? ""),
@@ -305,25 +310,47 @@ struct MainView: View {
     /// 搜尋欄只放在聊天列表這一欄上方（資料夾欄從頂端一路到底，跟官方一樣）
     private var chatList: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField(L("搜尋 (⌘K)"), text: $search)
-                    .textFieldStyle(.plain)
-                    .focused($searchFocused)
-                    .onExitCommand { search = ""; searchFocused = false }
-                if !search.isEmpty {
-                    Button { search = "" } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
+            HStack(spacing: 4) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField(L("搜尋 (⌘K)"), text: $search)
+                        .textFieldStyle(.plain)
+                        .focused($searchFocused)
+                        .onExitCommand { search = ""; searchFocused = false }
+                    if !search.isEmpty {
+                        Button { search = "" } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(Capsule().fill(Color.chatSurface))
+                .overlay(Capsule().strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
+                composeMenu
             }
-            .padding(.horizontal, 10).padding(.vertical, 6)
-            .background(Capsule().fill(Color.chatSurface))
-            .overlay(Capsule().strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
-            .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 6)
+            .padding(.leading, 10).padding(.trailing, 6).padding(.top, 8).padding(.bottom, 6)
             chatListBody
         }
+    }
+
+    /// 新增選單（跟官方一樣：建立群組／秘密聊天／頻道）
+    private var composeMenu: some View {
+        Menu {
+            ForEach([NewChatKind.group, .secret, .channel]) { k in
+                Button { creating = k } label: { Label(k.title, systemImage: k.symbol) }
+            }
+        } label: {
+            Image(systemName: "square.and.pencil")
+                .font(.system(size: 15))
+                .foregroundStyle(AccentTheme.current.color)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(L("新增"))
     }
 
     private var chatListBody: some View {
