@@ -1,4 +1,4 @@
-# MyTG（原名 MyTelegram）
+# Foldlock（原名 MyTG、MyTelegram）
 
 自己開發的 macOS Telegram 客戶端：SwiftUI + [TDLibKit](https://github.com/Swiftgram/TDLibKit)（TDLib 1.8.69）。
 
@@ -36,14 +36,34 @@ open MyTelegram.xcodeproj
 
 第一次編譯會從 TDLibFramework 下載約 300MB 的預編 binary，需要一點時間。
 
-## 安裝到筆電（MacBook）
+## 在筆電（MacBook）開發與安裝
+
+第一次：
+
+```bash
+mkdir -p ~/projects/case && cd ~/projects/case
+git clone git@github.com:Lance70176/Foldlock.git
+cd Foldlock
+bash scripts/install-local.sh
+```
+
+之後每次更新：
+
+```bash
+cd ~/projects/case/Foldlock && git pull && bash scripts/install-local.sh
+```
+
+`install-local.sh` 在本機編 Release（arm64）→ 用鑰匙圈裡的 Apple Development 憑證簽章 →
+裝到 `/Applications/Foldlock.app` 並開啟。改名前的 `MyTG.app`／`MyTelegram.app` 會先備份到 `~/<名稱>-previous.app` 再移除。
+bundle id 仍是 `com.friday.MyTelegram`，所以登入資料、Keychain、攝影機權限、AppGate 保護都會沿用。
+
+### 從 Mac mini 遠端裝到筆電（舊做法）
 
 ```bash
 bash scripts/deploy-macbook.sh
 ```
 
-在 mini 編 Release（arm64）→ 用 Apple Development 憑證簽署 → `rsync` 到 `macbook:MyTelegram-staged.app` →
-`ssh macbook` 用 `ditto` 裝進 `/Applications/MyTG.app` 並開啟（舊版備份在 `~/MyTG-previous.app`）。
+在 mini 編好後 `rsync` 到 `macbook` 再安裝。筆電不在同一個網路時（Tailscale 走中繼）會非常慢。
 
 ## 與其他授權（例如 MyGhost 的 AI 助手）並存
 

@@ -1,0 +1,74 @@
+#!/bin/bash
+# 在「這台 Mac」編譯 Foldlock（Release、arm64）、用 Apple Development 憑證簽章，安裝到 /Applications/Foldlock.app 並開啟。
+# 用法（在專案資料夾）：git pull && bash scripts/install-local.sh
+#
+# 會自動移除改名前的 /Applications/MyTG.app、MyTelegram.app（先備份到 ~/<名稱>-previous.app）。
+# bundle id 一直是 com.friday.MyTelegram，所以登入資料、Keychain、攝影機權限、AppGate 保護都沿用。
+set -euo pipefail
+WT="$(cd "$(dirname "$0")/.." && pwd)"
+LOG=${TMPDIR:-/tmp}/foldlock-local.log
+APP_NAME=Foldlock
+ENT="$WT/MyTelegram/Resources/MyTelegram.entitlements"
+
+# 簽章身分：預設用鑰匙圈裡第一張 Apple Development 憑證；可用 FOLDLOCK_SIGN_IDENTITY 指定
+IDENTITY="${FOLDLOCK_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Apple Development: [^"]*\)".*/\1/p' | head -1)}"
+if [ -z "$IDENTITY" ]; then
+  echo "找不到 Apple Development 簽章憑證，改用 ad-hoc 簽章（第一次開啟可能會再問一次 Keychain 存取）"
+  IDENTITY="-"
+fi
+
+cd "$WT"
+command -v xcodegen >/dev/null || { echo "需要 xcodegen：brew install xcodegen"; exit 1; }
+echo "== xcodegen"
+xcodegen generate -q
+
+echo "== build Release arm64（第一次會下載約 300MB 的 TDLib，需要幾分鐘）"
+xcodebuild -project MyTelegram.xcodeproj -scheme MyTelegram -configuration Release \
+  -derivedDataPath build/DD -destination 'platform=macOS,arch=arm64' \
+  ARCHS=arm64 ONLY_ACTIVE_ARCH=YES build > "$LOG" 2>&1 || { grep -E "error:" "$LOG" | sort -u | head -20; echo "完整紀錄：$LOG"; exit 1; }
+grep -E "BUILD SUCCEEDED" "$LOG"
+
+APP="$WT/build/DD/Build/Products/Release/$APP_NAME.app"
+STAGE="$WT/build/stage/$APP_NAME.app"
+rm -rf "$(dirname "$STAGE")"; mkdir -p "$(dirname "$STAGE")"
+ditto "$APP" "$STAGE"
+xattr -cr "$STAGE"
+
+echo "== sign ($IDENTITY)"
+if [ -d "$STAGE/Contents/Frameworks" ]; then
+  for f in "$STAGE"/Contents/Frameworks/*; do
+    codesign --force --options runtime --timestamp=none --sign "$IDENTITY" "$f"
+  done
+fi
+codesign --force --options runtime --timestamp=none --entitlements "$ENT" --sign "$IDENTITY" "$STAGE"
+codesign --verify --deep --strict "$STAGE" && echo "signature OK"
+
+echo "== install"
+# 結束執行中的版本（含改名前的 MyTG／MyTelegram）
+for name in Foldlock MyTG MyTelegram; do
+  if pgrep -x "$name" >/dev/null; then
+    osascript -e "quit app \"$name\"" >/dev/null 2>&1 || true
+    for i in $(seq 1 10); do pgrep -x "$name" >/dev/null || break; sleep 1; done
+    pgrep -x "$name" >/dev/null && { pkill -TERM -x "$name"; sleep 2; }
+  fi
+done
+for old in /Applications/MyTelegram.app /Applications/MyTG.app /Applications/$APP_NAME.app; do
+  if [ -d "$old" ]; then
+    base=$(basename "$old" .app)
+    rm -rf ~/"$base-previous.app"
+    ditto "$old" ~/"$base-previous.app"
+    rm -rf "$old"
+    echo "backed up $old -> ~/$base-previous.app"
+  fi
+done
+ditto "$STAGE" /Applications/$APP_NAME.app
+xattr -cr /Applications/$APP_NAME.app
+codesign --verify --deep --strict /Applications/$APP_NAME.app
+
+# 換 App 後 Dock 圖示快取會空白：重新登記並重開 Dock
+touch /Applications/$APP_NAME.app
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f /Applications/$APP_NAME.app
+killall Dock 2>/dev/null || true
+
+open /Applications/$APP_NAME.app
+echo "done: /Applications/$APP_NAME.app（如果被 AppGate 藏起來，點選單列鎖頭解鎖）"
