@@ -22,13 +22,17 @@ command -v xcodegen >/dev/null || { echo "需要 xcodegen：brew install xcodege
 echo "== xcodegen"
 xcodegen generate -q
 
+# SYMROOT/OBJROOT 明確指定：Xcode 偏好若設成自訂建置位置（IDEBuildLocationStyle=Custom），
+# 會忽略 -derivedDataPath，產物跑到 ~/Library/Developer/Xcode/DerivedData/Build/ 而找不到 App
 echo "== build Release arm64（第一次會下載約 300MB 的 TDLib，需要幾分鐘）"
 xcodebuild -project MyTelegram.xcodeproj -scheme MyTelegram -configuration Release \
   -derivedDataPath build/DD -destination 'platform=macOS,arch=arm64' \
+  SYMROOT="$WT/build/DD/Build/Products" OBJROOT="$WT/build/DD/Build/Intermediates.noindex" \
   ARCHS=arm64 ONLY_ACTIVE_ARCH=YES build > "$LOG" 2>&1 || { grep -E "error:" "$LOG" | sort -u | head -20; echo "完整紀錄：$LOG"; exit 1; }
 grep -E "BUILD SUCCEEDED" "$LOG"
 
 APP="$WT/build/DD/Build/Products/Release/$APP_NAME.app"
+[ -d "$APP" ] || { echo "找不到建置產物：$APP（完整紀錄：$LOG）"; exit 1; }
 STAGE="$WT/build/stage/$APP_NAME.app"
 rm -rf "$(dirname "$STAGE")"; mkdir -p "$(dirname "$STAGE")"
 ditto "$APP" "$STAGE"
