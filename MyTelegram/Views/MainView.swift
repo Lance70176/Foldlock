@@ -92,15 +92,24 @@ struct MainView: View {
                         Divider()
                         Button(L("登出此帳號…"), role: .destructive) { confirmLogout = true }
                     } label: {
-                        Image(systemName: "person.crop.circle")
-                            .overlay(alignment: .topTrailing) {
-                                // 其他帳號有未讀：小紅點
-                                if accounts.records.contains(where: { $0.id != accounts.activeId && accounts.unread($0.id) > 0 }) {
-                                    Circle().fill(Color.red).frame(width: 7, height: 7).offset(x: 3, y: -2)
+                        // 其他帳號有未讀：小紅點
+                        let otherUnread = accounts.records.contains { $0.id != accounts.activeId && accounts.unread($0.id) > 0 }
+                        if let img = accountAvatarImage(dot: otherUnread) {
+                            // 工具列 Menu 只會可靠地顯示圖片，所以把圓形頭像＋紅點畫成一張圖
+                            Image(nsImage: img)
+                        } else {
+                            Image(systemName: "person.crop.circle")
+                                .overlay(alignment: .topTrailing) {
+                                    if otherUnread {
+                                        Circle().fill(Color.red).frame(width: 7, height: 7).offset(x: 3, y: -2)
+                                    }
                                 }
-                            }
+                        }
                     }
-                    .help(L("帳號"))
+                    .help(accounts.displayName(accounts.activeId))
+                    .task(id: telegram.me?.profilePhoto?.small.id) {
+                        telegram.download(telegram.me?.profilePhoto?.small, priority: 1)
+                    }
                 }
             }
         } detail: {
@@ -332,6 +341,31 @@ struct MainView: View {
             .padding(.leading, 10).padding(.trailing, 6).padding(.top, 8).padding(.bottom, 6)
             chatListBody
         }
+    }
+
+    /// 工具列帳號按鈕：目前帳號的圓形頭像（還沒下載好或沒設頭像就回傳 nil，改顯示人像圖示）
+    private func accountAvatarImage(dot: Bool) -> NSImage? {
+        guard let path = telegram.localPath(for: telegram.me?.profilePhoto?.small),
+              let photo = ImageCache.image(atPath: path) else { return nil }
+        let side: CGFloat = 20, canvas = NSSize(width: 22, height: 22)
+        let img = NSImage(size: canvas, flipped: false) { _ in
+            let circle = NSRect(x: 0, y: 0, width: side, height: side)
+            NSGraphicsContext.saveGraphicsState()
+            NSBezierPath(ovalIn: circle).addClip()
+            // 等比填滿（裁掉多的邊）
+            let s = photo.size, scale = max(side / max(s.width, 1), side / max(s.height, 1))
+            let w = s.width * scale, h = s.height * scale
+            photo.draw(in: NSRect(x: (side - w) / 2, y: (side - h) / 2, width: w, height: h))
+            NSGraphicsContext.restoreGraphicsState()
+            if dot {
+                let r = NSRect(x: canvas.width - 8, y: canvas.height - 8, width: 8, height: 8)
+                NSColor.windowBackgroundColor.setFill(); NSBezierPath(ovalIn: r.insetBy(dx: -1, dy: -1)).fill()
+                NSColor.systemRed.setFill(); NSBezierPath(ovalIn: r).fill()
+            }
+            return true
+        }
+        img.isTemplate = false
+        return img
     }
 
     /// 新增選單（跟官方一樣：建立群組／秘密聊天／頻道）
