@@ -1182,6 +1182,13 @@ struct ChatView: View {
                 addAttachments([url])
                 return nil
             }
+            // 文字裡的網址有 %E8%B3%87… 這種編碼：還原成可讀文字再貼（剪貼簿本身不改）
+            if let text = pb.string(forType: .string),
+               case let decoded = URLDecoding.decodeURLs(in: text), decoded != text,
+               let tv = NSApp.keyWindow?.firstResponder as? NSTextView, tv.isEditable {
+                tv.insertText(decoded, replacementRange: tv.selectedRange())
+                return nil
+            }
             return event
         }
     }
