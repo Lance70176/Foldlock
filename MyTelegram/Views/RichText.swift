@@ -14,6 +14,8 @@ enum RichText {
         let text = ft.text
         var attr = AttributedString(text)
         let utf16 = text.utf16
+        /// 網址的顯示文字要換成可讀版本（%E8%B3%87… → 資…）：先記下位置（字元數），最後從後往前換
+        var urlRanges: [(start: Int, length: Int, decoded: String)] = []
 
         for e in ft.entities {
             // entities 的 offset／length 是 UTF-16 單位
@@ -35,7 +37,14 @@ enum RichText {
             case .textEntityTypeCode, .textEntityTypePre, .textEntityTypePreCode:
                 attr[range].inlinePresentationIntent = merge(attr[range].inlinePresentationIntent, .code)
             case .textEntityTypeUrl:
+                // 連結本身用原始網址；畫面上顯示還原後的文字
                 link(&attr, range, url(fromBare: piece), outgoing: outgoing)
+                let decoded = URLDecoding.decodeURL(piece)
+                if decoded != piece {
+                    let start = attr.characters.distance(from: attr.startIndex, to: range.lowerBound)
+                    let length = attr.characters.distance(from: range.lowerBound, to: range.upperBound)
+                    urlRanges.append((start, length, decoded))
+                }
             case .textEntityTypeTextUrl(let t):
                 link(&attr, range, URL(string: t.url), outgoing: outgoing)
             case .textEntityTypeEmailAddress:
@@ -54,6 +63,13 @@ enum RichText {
             default:
                 break
             }
+        }
+        // 從後往前換：前面的字元位置不受影響；保留原本的連結、顏色、粗體等屬性
+        for r in urlRanges.sorted(by: { $0.start > $1.start }) {
+            let lo = attr.characters.index(attr.startIndex, offsetBy: r.start)
+            let hi = attr.characters.index(lo, offsetBy: r.length)
+            let attrs = attr[lo..<hi].runs.first?.attributes ?? AttributeContainer()
+            attr.replaceSubrange(lo..<hi, with: AttributedString(r.decoded, attributes: attrs))
         }
         return attr
     }

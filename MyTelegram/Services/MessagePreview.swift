@@ -5,7 +5,7 @@ import TDLibKit
 extension MessageContent {
     var previewText: String {
         switch self {
-        case .messageText(let t): return t.text.text
+        case .messageText(let t): return URLDecoding.decodeURLs(in: t.text.text)
         case .messagePhoto(let p): return labeled(L("🖼 圖片"), p.caption.text)
         case .messageVideo(let v): return labeled(L("🎬 影片"), v.caption.text)
         case .messageAnimation(let a): return labeled("GIF", a.caption.text)
@@ -27,7 +27,7 @@ extension MessageContent {
     }
 
     private func labeled(_ label: String, _ caption: String) -> String {
-        caption.isEmpty ? label : "\(label) \(caption)"
+        caption.isEmpty ? label : "\(label) \(URLDecoding.decodeURLs(in: caption))"
     }
 }
 
