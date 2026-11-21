@@ -496,15 +496,25 @@ struct PhotoViewer: View {
     }
 
     /// 鍵盤：← → 切換、Esc 關閉、⌘S 儲存（隱藏按鈕承接快捷鍵）
+    /// Esc／←／→ 用視窗層級的按鍵攔截：輸入框有焦點時 SwiftUI 的 keyboardShortcut 收不到 Esc，
+    /// 而且方向鍵會被輸入框拿去移游標
     private var shortcuts: some View {
         ZStack {
-            Button("") { step(-1) }.keyboardShortcut(.leftArrow, modifiers: [])
-            Button("") { step(1) }.keyboardShortcut(.rightArrow, modifiers: [])
-            Button("") { close() }.keyboardShortcut(.escape, modifiers: [])
             Button("") { save() }.keyboardShortcut("s", modifiers: .command)
+                .opacity(0)
+                .allowsHitTesting(false)
+            WindowKeyMonitor { event in
+                guard event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return false }
+                switch event.keyCode {
+                case 53: close()            // Esc
+                case 123: step(-1)          // ←
+                case 124: step(1)           // →
+                default: return false
+                }
+                return true
+            }
+            .frame(width: 0, height: 0)
         }
-        .opacity(0)
-        .allowsHitTesting(false)
     }
 
     // MARK: - 縮放
@@ -575,6 +585,43 @@ struct PhotoViewer: View {
             try? FileManager.default.removeItem(at: dest)
             do { try FileManager.default.copyItem(at: src, to: dest) }
             catch { telegram.lastError = error.localizedDescription }
+        }
+    }
+}
+
+/// 這個 view 所在視窗的按鍵攔截（App 層級 local monitor，只處理同一個視窗的 keyDown）。
+/// handler 回傳 true 表示已處理、事件不再往下傳（例如不讓輸入框收到 Esc／方向鍵）。
+/// view 離開畫面時自動移除。
+struct WindowKeyMonitor: NSViewRepresentable {
+    let handler: (NSEvent) -> Bool
+
+    func makeNSView(context: Context) -> MonitorView {
+        let v = MonitorView()
+        v.handler = handler
+        return v
+    }
+
+    func updateNSView(_ nsView: MonitorView, context: Context) {
+        nsView.handler = handler
+    }
+
+    final class MonitorView: NSView {
+        var handler: ((NSEvent) -> Bool)?
+        private var monitor: Any?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, let win = self.window, event.window === win, win.isKeyWindow,
+                      let handler = self.handler else { return event }
+                return handler(event) ? nil : event
+            }
+        }
+
+        deinit {
+            if let monitor { NSEvent.removeMonitor(monitor) }
         }
     }
 }
