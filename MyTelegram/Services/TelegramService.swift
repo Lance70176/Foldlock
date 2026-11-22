@@ -1,6 +1,10 @@
 import AppKit
 import Foundation
+import OSLog
 import TDLibKit
+
+/// 切換聊天的計時紀錄：log show --predicate 'subsystem == "com.friday.MyTelegram" AND category == "perf"'
+let perfLog = Logger(subsystem: "com.friday.MyTelegram", category: "perf")
 
 /// 登入流程的狀態（簡化自 TDLib 的 AuthorizationState）
 enum AuthStep: Equatable {
@@ -156,6 +160,10 @@ final class TelegramService: ObservableObject {
     /// H2：群組目前上線人數（打開聊天時 TDLib 才會推送）
     @Published var onlineMembers: [Int64: Int] = [:]
     private var loadingLists = Set<ChatListKey>()
+    /// 已經從網路補齊過歷史的聊天（只有本機快取的不算）
+    private var historyComplete = Set<Int64>()
+    /// 切換聊天計時：點下的時間（perf log 用）
+    var switchStartedAt: [Int64: ContinuousClock.Instant] = [:]
 
     /// 已下載完成的檔案：TDLib file id → 本機路徑（頭像、圖片）
     @Published private(set) var filePaths: [Int: String] = [:]
@@ -209,6 +217,8 @@ final class TelegramService: ObservableObject {
         folders = []
         unreadChats = [:]
         loadingLists = []
+        historyComplete = []
+        switchStartedAt = [:]
         me = nil
     }
 
@@ -522,6 +532,22 @@ final class TelegramService: ObservableObject {
         guard !loadingLists.contains(list) else { return }
         loadingLists.insert(list)
         defer { loadingLists.remove(list) }
+        await loadChatPages(in: list)
+        if list == .main { await preloadTopChats() }
+    }
+
+    /// 先從本機資料庫讀進前幾個聊天的最近訊息（不走網路），點進去時馬上有東西顯示
+    private func preloadTopChats(count: Int = 20) async {
+        let start = ContinuousClock.now
+        var n = 0
+        for c in sortedChats(in: .main).prefix(count) where messages[c.id] == nil {
+            await loadLocalHistory(chatId: c.id)
+            n += 1
+        }
+        perfLog.notice("preload local history chats=\(n, privacy: .public) took=\(Self.ms(since: start), privacy: .public)ms")
+    }
+
+    private func loadChatPages(in list: ChatListKey) async {
         for _ in 0..<20 {
             do {
                 try await client.loadChats(chatList: list.tdList, limit: 100)
@@ -570,11 +596,36 @@ final class TelegramService: ObservableObject {
 
     func open(chatId: Int64) async {
         activeChatId = chatId
-        _ = try? await client.openChat(chatId: chatId)
-        if messages[chatId] == nil {
+        let start = switchStartedAt[chatId] ?? .now
+        // openChat 跟讀歷史同時進行，不用等它回來
+        async let opened: Void = { _ = try? await self.client.openChat(chatId: chatId) }()
+        if !historyComplete.contains(chatId) {
+            // 本機快取先顯示（幾毫秒），網路補齊在後面
+            if messages[chatId] == nil {
+                await loadLocalHistory(chatId: chatId)
+                perfLog.notice("chat \(chatId, privacy: .public) local history n=\(self.messages[chatId]?.count ?? 0, privacy: .public) +\(Self.ms(since: start), privacy: .public)ms")
+            }
             await loadHistory(chatId: chatId)
+            historyComplete.insert(chatId)
+            perfLog.notice("chat \(chatId, privacy: .public) full history n=\(self.messages[chatId]?.count ?? 0, privacy: .public) +\(Self.ms(since: start), privacy: .public)ms")
         }
+        _ = await opened
         await markRead(chatId: chatId)
+    }
+
+    /// 只讀 TDLib 本機資料庫（不連網，通常幾毫秒）；讀到就先放進 messages 讓畫面有東西
+    func loadLocalHistory(chatId: Int64, limit: Int = 30) async {
+        guard let res = try? await client.getChatHistory(
+            chatId: chatId, fromMessageId: 0, limit: limit, offset: 0, onlyLocal: true),
+              let batch = res.messages, !batch.isEmpty else { return }
+        var merged = Dictionary(uniqueKeysWithValues: (messages[chatId] ?? []).map { ($0.id, $0) })
+        for m in batch { merged[m.id] = m }
+        messages[chatId] = merged.values.sorted { $0.id < $1.id }
+    }
+
+    static func ms(since start: ContinuousClock.Instant) -> Int {
+        let d = ContinuousClock.now - start
+        return Int(d.components.seconds * 1000 + d.components.attoseconds / 1_000_000_000_000_000)
     }
 
     func close(chatId: Int64) async {

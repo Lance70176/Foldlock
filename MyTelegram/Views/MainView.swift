@@ -7,6 +7,9 @@ struct MainView: View {
     @State private var confirmLogout = false
     @FocusState private var searchFocused: Bool
     @State private var selection: Int64?
+    /// 正在按住的聊天列（按下就切換用）、按下時它是不是本來就選取了
+    @State private var pressingChat: Int64?
+    @State private var pressedWasSelected = false
     @AppStorage(UIScale.key) private var ui = UIScale.default
     @State private var search = ""
     /// 目前看的列表：全部、某個資料夾、或封存
@@ -421,14 +424,26 @@ struct MainView: View {
                 )
                 // L3：選取列用主題色圓角底＋白字（不用系統選取色）
                 .contentShape(Rectangle())
-                .onTapGesture {
-                    // 再點一次已選取的聊天：捲到最新訊息（跟官方一樣）
-                    if selection == chat.id {
-                        NotificationCenter.default.post(name: .scrollChatToBottom, object: nil, userInfo: ["chatId": chat.id])
-                    } else {
-                        selection = chat.id
-                    }
-                }
+                // 滑鼠按下就切換（跟官方一樣），不用等放開；
+                // 再點一次已選取的聊天：放開時捲到最新訊息
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { _ in
+                            guard pressingChat != chat.id else { return }
+                            pressingChat = chat.id
+                            pressedWasSelected = selection == chat.id
+                            if !pressedWasSelected {
+                                telegram.switchStartedAt[chat.id] = .now
+                                selection = chat.id
+                            }
+                        }
+                        .onEnded { _ in
+                            if pressedWasSelected, pressingChat == chat.id {
+                                NotificationCenter.default.post(name: .scrollChatToBottom, object: nil, userInfo: ["chatId": chat.id])
+                            }
+                            pressingChat = nil
+                        }
+                )
                 .listRowBackground(
                     RoundedRectangle(cornerRadius: 10)
                         .fill(selection == chat.id ? AnyShapeStyle(AccentTheme.current.color) : AnyShapeStyle(Color.clear))

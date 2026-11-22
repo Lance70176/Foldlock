@@ -380,6 +380,10 @@ struct ChatView: View {
         }
         .task { await telegram.open(chatId: chat.id) }
         .onAppear {
+            if let t = telegram.switchStartedAt[chat.id] {
+                perfLog.notice("chat \(chat.id, privacy: .public) view appeared items=\(items.count, privacy: .public) +\(TelegramService.ms(since: t), privacy: .public)ms")
+                if !items.isEmpty { telegram.switchStartedAt[chat.id] = nil }
+            }
             installPasteMonitor()
             // A9：帶入雲端草稿
             if draft.isEmpty { draft = telegram.chats[chat.id]?.draftText ?? "" }
@@ -509,6 +513,10 @@ struct ChatView: View {
                 }
             }
             .onChange(of: items.last?.id) { _, _ in
+                if let t = telegram.switchStartedAt[chat.id], !items.isEmpty {
+                    perfLog.notice("chat \(chat.id, privacy: .public) first messages shown items=\(items.count, privacy: .public) +\(TelegramService.ms(since: t), privacy: .public)ms")
+                    telegram.switchStartedAt[chat.id] = nil
+                }
                 if !didInitialScroll {
                     initialScrollIfNeeded(proxy)
                 } else if atBottom || items.last?.isOutgoing == true {
