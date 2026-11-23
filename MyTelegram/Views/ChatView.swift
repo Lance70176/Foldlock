@@ -261,6 +261,9 @@ struct ChatView: View {
             }
         }
         .animation(.easeOut(duration: 0.15), value: viewingPhoto != nil)
+        // Bot 按鈕回覆的提示（例如「已選擇」「你沒有權限」）
+        .overlay(alignment: .bottom) { CallbackToast() }
+        .animation(.easeOut(duration: 0.2), value: telegram.callbackToast)
         // A4：@提及用 mytg:// 連結，在 App 內打開；其他連結交給系統（瀏覽器、郵件…）
         .environment(\.openURL, OpenURLAction { url in
             guard url.scheme == RichText.scheme else { return .systemAction }
@@ -1416,6 +1419,7 @@ private struct Bubble: View {
                 }
                 replyHeader
                 flatContent
+                InlineKeyboard(message: message, maxWidth: 480)
                 ReactionChips(message: message, onAccent: false)
             }
             .frame(maxWidth: 640, alignment: .leading)
@@ -1520,6 +1524,8 @@ private struct Bubble: View {
                     .popover(isPresented: $showMenu, arrowEdge: outgoing ? .leading : .trailing) { menu }
                 // 貼圖、圓形影片沒有泡泡：表情回應放下面
                 if !hasBubble { ReactionChips(message: message, onAccent: false) }
+                // Bot 決策卡等的選項按鈕：畫在泡泡正下方
+                InlineKeyboard(message: message, maxWidth: 420)
             }
             if !outgoing { Spacer(minLength: 80) }
         }

@@ -108,6 +108,10 @@ final class TelegramService: ObservableObject {
     @Published var users: [Int64: User] = [:]
     @Published private(set) var me: User?
     @Published var lastError: String?
+    /// Bot 按鈕回覆的短提示（toast）；幾秒後自動清掉
+    @Published var callbackToast: String?
+    /// 正在等 bot 回覆的按鈕（訊息 id＋列＋欄），避免連按
+    @Published var pressingButtons = Set<String>()
 
     // A1：載入更早訊息
     @Published var loadingOlder = Set<Int64>()
