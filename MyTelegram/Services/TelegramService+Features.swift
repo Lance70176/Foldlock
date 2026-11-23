@@ -14,9 +14,63 @@ extension TelegramService {
     // MARK: - A1 往上捲動載入更早訊息
 
     /// 從目前最舊的一則往前再載 50 則；載不到新的就標記為已到開頭
+    // MARK: - 記憶體：離開聊天只保留最近的訊息；往上看時背景預抓更早的
+
+    /// 離開聊天時保留：最近一週的訊息全部留，但最多 1000 則；一週內很少訊息也至少留最新 50 則
+    static let keepMax = 1000
+    static let keepMin = 50
+    static let keepWindow: TimeInterval = 7 * 86400
+
+    /// 依上面的規則修剪；被剪掉的更早訊息之後往上捲再從 TDLib 載入
+    func trimHistory(chatId: Int64) {
+        prefetchedOlder[chatId] = nil
+        prefetchReachedStart.remove(chatId)
+        guard let list = messages[chatId], list.count > Self.keepMin else { return }
+        let weekAgo = Int(Date().timeIntervalSince1970 - Self.keepWindow)
+        let inWeek = list.reversed().prefix { $0.date >= weekAgo }.count
+        let keep = min(Self.keepMax, max(Self.keepMin, inWeek))
+        guard list.count > keep else { return }
+        messages[chatId] = Array(list.suffix(keep))
+        reachedStart.remove(chatId)
+        perfLog.notice("trim chat \(chatId, privacy: .public) \(list.count, privacy: .public) -> \(keep, privacy: .public) (week=\(inWeek, privacy: .public))")
+    }
+
+    /// 往上看訊息、或捲到離最新 500 則時呼叫：在背景先抓好下一批（不放進畫面，不影響捲動位置）
+    func prefetchOlder(chatId: Int64) async {
+        guard prefetchedOlder[chatId]?.isEmpty ?? true, !prefetchingOlder.contains(chatId),
+              !prefetchReachedStart.contains(chatId), !reachedStart.contains(chatId),
+              !loadingOlder.contains(chatId), let oldest = messages[chatId]?.first else { return }
+        prefetchingOlder.insert(chatId)
+        defer { prefetchingOlder.remove(chatId) }
+        let start = ContinuousClock.now
+        guard let res = try? await client.getChatHistory(
+            chatId: chatId, fromMessageId: oldest.id, limit: 100, offset: 0, onlyLocal: false) else { return }
+        // 抓的期間畫面可能已經載入了同一段：以畫面上最早那則為準過濾
+        let first = messages[chatId]?.first?.id ?? oldest.id
+        let batch = (res.messages ?? []).filter { $0.id < first }.sorted { $0.id < $1.id }
+        if batch.isEmpty {
+            prefetchReachedStart.insert(chatId)
+        } else {
+            prefetchedOlder[chatId] = batch
+        }
+        perfLog.notice("prefetch older chat \(chatId, privacy: .public) n=\(batch.count, privacy: .public) +\(Self.ms(since: start), privacy: .public)ms")
+    }
+
     func loadOlder(chatId: Int64) async {
         guard !loadingOlder.contains(chatId), !reachedStart.contains(chatId),
               let oldest = messages[chatId]?.first else { return }
+        // 背景已經預抓好：直接顯示，不用等網路
+        if let buffered = prefetchedOlder.removeValue(forKey: chatId), !buffered.isEmpty {
+            let fresh = buffered.filter { $0.id < oldest.id }
+            if !fresh.isEmpty {
+                messages[chatId] = fresh + (messages[chatId] ?? [])
+                return
+            }
+        }
+        if prefetchReachedStart.contains(chatId) {
+            reachedStart.insert(chatId)
+            return
+        }
         loadingOlder.insert(chatId)
         defer { loadingOlder.remove(chatId) }
 

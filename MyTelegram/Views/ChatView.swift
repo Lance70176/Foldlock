@@ -476,6 +476,12 @@ struct ChatView: View {
                                         : (selectedIds?.contains(m.id) == true ? 0.10 : 0)))
                         )
                         .id(m.id)
+                        .onAppear {
+                            // 捲到離最新第 500 則以上：背景預抓更早的訊息
+                            if readyForOlder, items.count >= 500, i <= items.count - 500 {
+                                Task { await telegram.prefetchOlder(chatId: chat.id) }
+                            }
+                        }
                     }
                     // 底部錨點（捲到底用）
                     Color.clear.frame(height: 1)
@@ -490,6 +496,8 @@ struct ChatView: View {
                 g.contentOffset.y + g.containerSize.height >= g.contentSize.height - 120
             } action: { _, near in
                 atBottom = near
+                // 開始往上看訊息：背景預抓更早的一批
+                if !near, readyForOlder { Task { await telegram.prefetchOlder(chatId: chat.id) } }
             }
             .background { if bgStyle == .none { Color.chatSurface } else { ChatBackgroundView() } }
             .environment(\.chatHasBackground, bgStyle != .none)

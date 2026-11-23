@@ -162,6 +162,13 @@ final class TelegramService: ObservableObject {
     private var loadingLists = Set<ChatListKey>()
     /// 已經從網路補齊過歷史的聊天（只有本機快取的不算）
     private var historyComplete = Set<Int64>()
+    /// 每個聊天目前開著幾個畫面（主視窗＋獨立視窗）；歸零才修剪訊息
+    var openCounts: [Int64: Int] = [:]
+    /// 往上看時先在背景抓好的更早訊息（還沒放進畫面）；捲到頂端時直接拿來顯示
+    var prefetchedOlder: [Int64: [Message]] = [:]
+    /// 背景預抓已經抓到最早一則了
+    var prefetchReachedStart = Set<Int64>()
+    var prefetchingOlder = Set<Int64>()
     /// 切換聊天計時：點下的時間（perf log 用）
     var switchStartedAt: [Int64: ContinuousClock.Instant] = [:]
 
@@ -219,6 +226,10 @@ final class TelegramService: ObservableObject {
         loadingLists = []
         historyComplete = []
         switchStartedAt = [:]
+        openCounts = [:]
+        prefetchedOlder = [:]
+        prefetchReachedStart = []
+        prefetchingOlder = []
         me = nil
     }
 
@@ -596,6 +607,7 @@ final class TelegramService: ObservableObject {
 
     func open(chatId: Int64) async {
         activeChatId = chatId
+        openCounts[chatId, default: 0] += 1
         let start = switchStartedAt[chatId] ?? .now
         // openChat 跟讀歷史同時進行，不用等它回來
         async let opened: Void = { _ = try? await self.client.openChat(chatId: chatId) }()
@@ -630,6 +642,9 @@ final class TelegramService: ObservableObject {
 
     func close(chatId: Int64) async {
         if activeChatId == chatId { activeChatId = nil }
+        let left = max(0, (openCounts[chatId] ?? 1) - 1)
+        openCounts[chatId] = left == 0 ? nil : left
+        if left == 0 { trimHistory(chatId: chatId) }
         _ = try? await client.closeChat(chatId: chatId)
     }
 
