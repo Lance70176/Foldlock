@@ -66,6 +66,7 @@ final class AccountManager: ObservableObject {
         s.shouldHideNotificationContent = hideNotificationContent
         let id = r.id
         s.onReady = { [weak self] me in self?.accountReady(id, me: me) }
+        s.onMeUpdated = { [weak self] me in self?.meUpdated(id, me: me) }
         // 只剩這個帳號時登出 → 重建 client 回登入頁；還有其他帳號 → 移除這個帳號
         s.shouldRecreateAfterLogout = { [weak self] in (self?.records.count ?? 1) <= 1 }
         s.onClosed = { [weak self] in self?.clientClosed(id) }
@@ -148,6 +149,15 @@ final class AccountManager: ObservableObject {
             records[i].name = [me.firstName, me.lastName].filter { !$0.isEmpty }.joined(separator: " ")
         }
         if addingId == id { addingId = nil; beforeAdding = nil }
+        save()
+    }
+
+    /// 改名後同步帳號清單上的名稱
+    private func meUpdated(_ id: String, me: User) {
+        guard let i = records.firstIndex(where: { $0.id == id }) else { return }
+        let name = [me.firstName, me.lastName].filter { !$0.isEmpty }.joined(separator: " ")
+        guard records[i].name != name else { return }
+        records[i].name = name
         save()
     }
 

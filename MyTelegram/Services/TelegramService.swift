@@ -147,6 +147,8 @@ final class TelegramService: ObservableObject {
     private let dataDir: URL
     /// 登入完成（帶自己的 User）
     var onReady: ((User?) -> Void)?
+    /// 登入後自己的資料有變動
+    var onMeUpdated: ((User) -> Void)?
     /// 登出完成後要不要重建 client 回登入頁（只剩一個帳號時要；多帳號時改由 AccountManager 移除）
     var shouldRecreateAfterLogout: () -> Bool = { true }
     /// client 已關閉且不重建
@@ -327,6 +329,11 @@ final class TelegramService: ObservableObject {
         case .updateUser(let u):
             users[u.user.id] = u.user
             userStatus[u.user.id] = u.user.status
+            // 自己的資料改了（改名、換頭像、改用戶名稱）→ 工具列頭像、帳號名稱跟著更新
+            if let me, u.user.id == me.id {
+                self.me = u.user
+                onMeUpdated?(u.user)
+            }
 
         case .updateMessageInteractionInfo(let u):
             refreshMessage(chatId: u.chatId, messageId: u.messageId)

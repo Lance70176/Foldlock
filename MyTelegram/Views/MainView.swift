@@ -29,6 +29,8 @@ struct MainView: View {
     @State private var confirmDeleteFolder: ChatFolderInfo?
     /// 新增群組／秘密聊天／頻道
     @State private var creating: NewChatKind?
+    /// 我的資料（帳號選單 →「我的資料…」）
+    @State private var editingProfile = false
 
     private var visibleChats: [ChatItem] {
         // 搜尋時一律從「全部」找，比較符合直覺
@@ -75,6 +77,19 @@ struct MainView: View {
                 ToolbarItem {
                     // D3：帳號切換（每個帳號後面顯示未讀數）
                     Menu {
+                        // 跟官方一樣：最上面是自己的名字、電話、用戶名稱，點了編輯個人資料
+                        if let me = telegram.me {
+                            Section {
+                                Button { editingProfile = true } label: {
+                                    let phone = TelegramService.formatPhone(me.phoneNumber)
+                                    let handle = me.usernames?.activeUsernames.first.map { "@\($0)" }
+                                    Text(accounts.displayName(accounts.activeId))
+                                    Text([phone, handle ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                                }
+                                Button(L("我的資料…")) { editingProfile = true }
+                                SettingsLink { Text(L("設定…")) }
+                            }
+                        }
                         Section(L("帳號")) {
                             ForEach(accounts.records) { r in
                                 Button {
@@ -150,6 +165,9 @@ struct MainView: View {
         .onChange(of: search) { _, q in runGlobalSearch(q) }
         .sheet(item: $editingFolder) { target in
             FolderEditor(target: target)
+        }
+        .sheet(isPresented: $editingProfile) {
+            MyProfileView()
         }
         .sheet(item: $creating) { kind in
             NewChatSheet(kind: kind)
