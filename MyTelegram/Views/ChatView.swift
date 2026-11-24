@@ -501,6 +501,12 @@ struct ChatView: View {
                 atBottom = near
                 // 開始往上看訊息：背景預抓更早的一批
                 if !near, readyForOlder { Task { await telegram.prefetchOlder(chatId: chat.id) } }
+                // 自己滾回底部：期間進來的新訊息（當時不在底部所以沒標）補標已讀
+                if near, readyForOlder { Task { await telegram.markReadIfUnread(chatId: chat.id) } }
+            }
+            // 從別的 App 切回來、聊天室停在底部：補標已讀
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                if atBottom, readyForOlder { Task { await telegram.markReadIfUnread(chatId: chat.id) } }
             }
             .background { if bgStyle == .none { Color.chatSurface } else { ChatBackgroundView() } }
             .environment(\.chatHasBackground, bgStyle != .none)
