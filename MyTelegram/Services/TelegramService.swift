@@ -684,6 +684,12 @@ final class TelegramService: ObservableObject {
         messages[chatId] = merged.values.sorted { $0.id < $1.id }
     }
 
+    /// 有未讀（或 @ 提及）才標已讀；捲動時頻繁觸發用，避免每次都打 API
+    func markReadIfUnread(chatId: Int64) async {
+        guard let c = chats[chatId], c.unreadCount > 0 || c.unreadMentionCount > 0 else { return }
+        await markRead(chatId: chatId)
+    }
+
     func markRead(chatId: Int64) async {
         guard let last = messages[chatId]?.last else { return }
         _ = try? await client.viewMessages(
