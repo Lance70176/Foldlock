@@ -691,6 +691,7 @@ private struct ChatRow: View {
     /// 有縮圖時文字只放說明（沒說明就寫「圖片」「影片」），不再重複「🖼️ 圖片」
     private var previewText: String {
         guard let m = chat.lastMessage else { return "" }
+        if m.content.isService { return telegram.serviceText(m) }
         if previewThumb != nil {
             switch m.content {
             case .messagePhoto(let p): return p.caption.text.isEmpty ? (albumCaption(m) ?? L("圖片")) : p.caption.text
