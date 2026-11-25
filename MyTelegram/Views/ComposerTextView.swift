@@ -66,20 +66,34 @@ struct ComposerTextView: NSViewRepresentable {
     }
 
     /// 高度：內容高度，最少一行、最多 maxLines 行
+    /// 只量不改：不碰畫面上那個 NSTextView 的排版（改它會讓 SwiftUI 來回重排），
+    /// 而且一律回傳明確尺寸——寬度照提議給（0 給 0、無限給無限），讓 HStack 能自由縮放
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
-        guard let tv = context.coordinator.textView, let lm = tv.layoutManager, let tc = tv.textContainer else { return nil }
-        let width = proposal.width ?? nsView.frame.width
-        guard width > 0, width.isFinite else { return nil }
-        tc.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
-        lm.ensureLayout(for: tc)
-        let font = tv.font ?? .systemFont(ofSize: fontSize)
-        let line = lm.defaultLineHeight(for: font)
-        let inset = tv.textContainerInset.height * 2
-        var used = lm.usedRect(for: tc).height
-        // 最後是換行時 usedRect 不含空白的最後一行
-        if tv.string.hasSuffix("\n") { used += line }
+        let font = NSFont.systemFont(ofSize: fontSize)
+        let line = Self.lineHeight(font)
+        let inset: CGFloat = 4 // textContainerInset 上下各 2
+        let proposed = proposal.width ?? 300
+        // 量高度用的寬度：提議是 0 或無限時，用目前實際寬度（還沒排版就用 300）
+        let measureWidth = (proposed.isFinite && proposed > 1) ? proposed
+            : (nsView.frame.width > 1 ? nsView.frame.width : 300)
+        var used = line
+        if !text.isEmpty {
+            let rect = (text as NSString).boundingRect(
+                with: NSSize(width: measureWidth, height: .greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: [.font: font]
+            )
+            used = ceil(rect.height)
+            // 最後是換行時，量出來的高度不含空白的最後一行
+            if text.hasSuffix("\n") { used += line }
+        }
         let h = min(max(used, line), line * CGFloat(maxLines)) + inset
-        return CGSize(width: width, height: ceil(h))
+        return CGSize(width: proposed, height: ceil(h))
+    }
+
+    private static func lineHeight(_ font: NSFont) -> CGFloat {
+        // 跟 NSTextView 實際排版用的行高一致（獨立的 layoutManager，不影響畫面上的）
+        ceil(NSLayoutManager().defaultLineHeight(for: font))
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
