@@ -202,6 +202,8 @@ struct ChatView: View {
         guard i > 0 else { return true }
         let m = items[i], prev = items[i - 1]
         if needsDateHeader(i) || m.id == firstUnreadId { return true }
+        // 系統訊息自成一行，前後的泡泡各自重新開一串
+        if m.content.isService || prev.content.isService { return true }
         if telegram.senderKey(of: prev) != telegram.senderKey(of: m) { return true }
         return m.date - prev.date > 300
     }
@@ -432,6 +434,10 @@ struct ChatView: View {
                         VStack(spacing: 6) {
                             if needsDateHeader(i) { DateSeparator(date: m.dateValue) }
                             if m.id == firstUnreadId { UnreadSeparator() }
+                            if m.content.isService {
+                                // 系統訊息（建立群組、加人、改名…）：置中灰字
+                                ServiceMessageRow(text: telegram.serviceText(m))
+                            } else {
                             HStack(spacing: 8) {
                             if let sel = selectedIds {
                                 let on = row.album.allSatisfy { sel.contains($0.id) }
@@ -470,6 +476,7 @@ struct ChatView: View {
                                     Color.clear.contentShape(Rectangle())
                                         .onTapGesture { toggleSelected(row.album) }
                                 }
+                            }
                             }
                         }
                         .background(
@@ -1221,6 +1228,28 @@ struct ChatView: View {
     private func removePasteMonitor() {
         if let m = pasteMonitor { NSEvent.removeMonitor(m) }
         pasteMonitor = nil
+    }
+}
+
+/// 系統訊息（建立群組、加人、改名…）：置中灰字，有聊天背景時用半透明膠囊
+private struct ServiceMessageRow: View {
+    let text: String
+    @AppStorage(UIScale.key) private var ui = UIScale.default
+    @Environment(\.chatHasBackground) private var hasBackground
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 12.5 * ui, weight: .medium))
+            .multilineTextAlignment(.center)
+            .foregroundStyle(hasBackground ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+            .padding(.horizontal, 10).padding(.vertical, 4)
+            .background {
+                if hasBackground { Capsule().fill(.black.opacity(0.25)) }
+            }
+            .frame(maxWidth: 520)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 2)
+            .textSelection(.enabled)
     }
 }
 
