@@ -14,7 +14,8 @@ struct ChatView: View {
     @State private var viewingPhoto: Int64?
     /// 設定 → 一般 → 訊息文字大小（⌘= ⌘- ⌘0 也能調）
     @AppStorage(ChatFontSize.key) private var fontSize = ChatFontSize.default
-    @FocusState private var composerFocused: Bool
+    /// 設成 true → 輸入框取得焦點（ComposerTextView 處理完會改回 false）
+    @State private var composerFocused = false
 
     // A2：待送出的附件（選檔、拖放、⌘V 貼上）
     @State private var attachments: [URL] = []
@@ -877,33 +878,38 @@ struct ChatView: View {
             .buttonStyle(.borderless)
             .help(L("附加圖片或檔案"))
 
-            TextField(attachments.isEmpty ? L("輸入訊息…") : L("加上說明…"), text: $draft, axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(.system(size: fontSize))
-                .lineLimit(1...6)
-                .focused($composerFocused)
-                // Shift＋Enter／Option＋Enter：在游標處換行；單按 Enter 才送出
-                .onKeyPress(keys: [.upArrow, .downArrow, .tab, .escape], phases: .down) { press in
-                    // @提及清單開著時：↑↓ 選、Tab 帶入、Esc 關
-                    guard !mentionResults.isEmpty else { return .ignored }
-                    switch press.key {
-                    case .upArrow: mentionIndex = max(0, mentionIndex - 1)
-                    case .downArrow: mentionIndex = min(mentionResults.count - 1, mentionIndex + 1)
-                    case .tab: pickMention(mentionResults[min(mentionIndex, mentionResults.count - 1)])
-                    default: mentionResults = []
-                    }
-                    return .handled
-                }
-                .onKeyPress(keys: [.return], phases: .down) { press in
-                    if !mentionResults.isEmpty, press.modifiers.isEmpty {
+            // 超過 8 行就在框內捲動；Shift＋Enter／Option＋Enter 換行，單按 Enter 送出
+            ComposerTextView(
+                text: $draft, focusRequest: $composerFocused, fontSize: fontSize,
+                onReturn: {
+                    if !mentionResults.isEmpty {
                         pickMention(mentionResults[min(mentionIndex, mentionResults.count - 1)])
-                        return .handled
+                    } else {
+                        send()
                     }
-                    guard press.modifiers.contains(.shift) || press.modifiers.contains(.option) else { return .ignored }
-                    NSApp.sendAction(#selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)), to: nil, from: nil)
-                    return .handled
+                },
+                onKey: { key in
+                    // @提及清單開著時：↑↓ 選、Tab 帶入、Esc 關
+                    guard !mentionResults.isEmpty else { return false }
+                    switch key {
+                    case .up: mentionIndex = max(0, mentionIndex - 1)
+                    case .down: mentionIndex = min(mentionResults.count - 1, mentionIndex + 1)
+                    case .tab: pickMention(mentionResults[min(mentionIndex, mentionResults.count - 1)])
+                    case .escape: mentionResults = []
+                    }
+                    return true
                 }
-                .onSubmit(send)
+            )
+            .overlay(alignment: .topLeading) {
+                if draft.isEmpty {
+                    Text(attachments.isEmpty ? L("輸入訊息…") : L("加上說明…"))
+                        .font(.system(size: fontSize))
+                        .foregroundStyle(.tertiary)
+                        .padding(.top, 2)
+                        .allowsHitTesting(false)
+                }
+            }
+            .padding(.vertical, 8)
             // 表情面板（送出箭頭左邊）：表情符號插入輸入框；貼圖、GIF 直接送出
             Button { showEmojiPanel.toggle() } label: {
                 // C2：官方那種折角方形貼圖圖示
