@@ -35,12 +35,47 @@ struct RightClickCatcher: NSViewRepresentable {
     func updateNSView(_ v: CatcherView, context: Context) { v.onRightClick = onRightClick }
 }
 
+// MARK: - 右鍵時的選取文字
+
+enum SelectionGrabber {
+    /// 目前畫面上選取的文字（右鍵當下呼叫）。SwiftUI 可選取文字拿不到選取範圍，
+    /// 所以送一次系統「拷貝」讀出來，再把剪貼簿原本的內容放回去（只按右鍵不會改到剪貼簿）
+    static func current() -> String? {
+        let pb = NSPasteboard.general
+        let saved: [NSPasteboardItem] = (pb.pasteboardItems ?? []).map { item in
+            let copy = NSPasteboardItem()
+            for t in item.types {
+                if let d = item.data(forType: t) { copy.setData(d, forType: t) }
+            }
+            return copy
+        }
+        let before = pb.changeCount
+        guard NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: nil),
+              pb.changeCount != before else { return nil }
+        let text = pb.string(forType: .string)
+        pb.clearContents()
+        if !saved.isEmpty { pb.writeObjects(saved) }
+        guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return text
+    }
+
+    /// 選取的文字屬於這則訊息才採用（比對原文與網址解碼後的顯示文字；忽略空白差異）
+    static func belongs(_ selection: String, to message: String) -> Bool {
+        func squash(_ s: String) -> String { s.filter { !$0.isWhitespace } }
+        let sel = squash(selection)
+        guard !sel.isEmpty else { return false }
+        return squash(message).contains(sel) || squash(URLDecoding.decodeURLs(in: message)).contains(sel)
+    }
+}
+
 // MARK: - 右鍵選單（上方表情列＋功能清單，仿官方 App）
 
 struct MessageMenu: View {
     @EnvironmentObject private var telegram: TelegramService
     let message: Message
     let copyText: String
+    /// 右鍵時這則訊息裡有選取的文字 → 拷貝只拷這段
+    var selectedText: String? = nil
     let onReply: () -> Void
     let onEdit: (() -> Void)?
     let onDelete: () -> Void
@@ -94,7 +129,13 @@ struct MessageMenu: View {
             VStack(alignment: .leading, spacing: 0) {
                 item(L("回覆"), "arrowshape.turn.up.left") { onReply() }
                 if let onEdit { item(L("編輯"), "pencil") { onEdit() } }
-                item(L("拷貝文字"), "doc.on.doc", enabled: !copyText.isEmpty) {
+                if let selectedText {
+                    item(L("拷貝選取的文字"), "text.cursor") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(selectedText, forType: .string)
+                    }
+                }
+                item(selectedText == nil ? L("拷貝文字") : L("拷貝整則訊息"), "doc.on.doc", enabled: !copyText.isEmpty) {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(copyText, forType: .string)
                 }
