@@ -1379,6 +1379,8 @@ private struct Bubble: View {
     @Environment(\.colorScheme) private var scheme
     /// 右鍵選單（表情列＋功能）是否開著
     @State private var showMenu = false
+    /// 右鍵當下這則訊息裡選取的文字
+    @State private var selectedText: String?
 
     private var flat: Bool { layout == .flat }
     private var isAlbum: Bool { album.count > 1 }
@@ -1464,7 +1466,7 @@ private struct Bubble: View {
                 ReactionChips(message: message, onAccent: false)
             }
             .frame(maxWidth: 640, alignment: .leading)
-            .overlay(RightClickCatcher { showMenu = true })
+            .overlay(RightClickCatcher { openMenu() })
             .popover(isPresented: $showMenu, arrowEdge: .trailing) { menu }
             Spacer(minLength: 8)
             // M4：時間在右上（第一則與名字同一行）
@@ -1561,7 +1563,7 @@ private struct Bubble: View {
             VStack(alignment: outgoing ? .trailing : .leading, spacing: 4) {
                 bubble
                     // 右鍵：跳出仿官方的選單（上方表情列＋功能清單）
-                    .overlay(RightClickCatcher { showMenu = true })
+                    .overlay(RightClickCatcher { openMenu() })
                     .popover(isPresented: $showMenu, arrowEdge: outgoing ? .leading : .trailing) { menu }
                 // 貼圖、圓形影片沒有泡泡：表情回應放下面
                 if !hasBubble { ReactionChips(message: message, onAccent: false) }
@@ -1572,9 +1574,19 @@ private struct Bubble: View {
         }
     }
 
+    /// 右鍵：先記下這則訊息裡選取的文字（選了整則就當沒選），再開選單
+    private func openMenu() {
+        selectedText = SelectionGrabber.current().flatMap { sel in
+            guard SelectionGrabber.belongs(sel, to: copyText),
+                  sel.filter({ !$0.isWhitespace }) != copyText.filter({ !$0.isWhitespace }) else { return nil }
+            return sel
+        }
+        showMenu = true
+    }
+
     private var menu: some View {
         MessageMenu(
-            message: message, copyText: copyText,
+            message: message, copyText: copyText, selectedText: selectedText,
             onReply: onReply, onEdit: onEdit, onDelete: onDelete, onSelect: onSelect,
             dismiss: { showMenu = false }
         )
