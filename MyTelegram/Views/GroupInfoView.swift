@@ -17,6 +17,11 @@ struct GroupInfoView: View {
     @State private var copied: String?
     @State private var confirmLeave = false
     @State private var profileUser: ChatView.ProfileTarget?
+    /// 我能任命管理員（擁有者，或有「新增管理員」權限）
+    @State private var canManageAdmins = false
+    @State private var showAdmins = false
+    /// 改了管理員 → 成員列表重抓（角色標籤）
+    @State private var membersVersion = 0
 
     private var chat: ChatItem? { telegram.chats[chatId] }
     private var isChannel: Bool { info?.isChannel ?? chat.map { telegram.isChannel($0) } ?? false }
@@ -60,6 +65,8 @@ struct GroupInfoView: View {
 
                 infoCard
 
+                if canManageAdmins { adminsCard }
+
                 if !isChannel || info?.canGetMembers == true {
                     membersCard
                 }
@@ -74,8 +81,16 @@ struct GroupInfoView: View {
         .task {
             telegram.loadMemberCount(chatId: chatId)
             info = await telegram.groupInfo(chatId: chatId)
+            canManageAdmins = await telegram.canManageAdmins(chatId: chatId)
         }
-        .task(id: query) {
+        .sheet(isPresented: $showAdmins) {
+            AdminsView(chatId: chatId) {
+                membersVersion += 1
+                Task { info = await telegram.groupInfo(chatId: chatId) }
+            }
+            .environmentObject(telegram)
+        }
+        .task(id: "\(query)#\(membersVersion)") {
             // 打字時稍等一下再搜尋，避免每個字都打一次 API
             if !query.isEmpty { try? await Task.sleep(for: .milliseconds(300)) }
             guard !Task.isCancelled else { return }
@@ -154,6 +169,29 @@ struct GroupInfoView: View {
             .help(L("拷貝"))
         }
         .padding(14)
+    }
+
+    // MARK: - 管理員
+
+    private var adminsCard: some View {
+        Button { showAdmins = true } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark.shield.fill")
+                    .foregroundStyle(.white)
+                    .frame(width: 26, height: 26)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(.green))
+                Text(L("管理員"))
+                Spacer()
+                if let n = info?.adminCount, n > 0 {
+                    Text("\(n)").foregroundStyle(.secondary)
+                }
+                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(RoundedRectangle(cornerRadius: 14).fill(.background.secondary))
     }
 
     // MARK: - 成員
