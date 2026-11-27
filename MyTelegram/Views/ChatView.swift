@@ -970,6 +970,14 @@ struct ChatView: View {
             Spacer()
             Text(L("已選取 %@ 則訊息", "\(sel.count)")).font(.callout).foregroundStyle(.secondary)
             Spacer()
+            // 跨訊息拷貝：勾選的訊息依時間順序合成一段文字
+            Button {
+                copySelected(sel)
+            } label: {
+                Label(L("拷貝"), systemImage: "doc.on.doc")
+            }
+            .keyboardShortcut("c", modifiers: .command)
+            .disabled(sel.isEmpty)
             Button {
                 showSelectionForward = true
             } label: {
@@ -993,6 +1001,44 @@ struct ChatView: View {
         }
         .padding(.horizontal, 14)
         .frame(minHeight: 50)
+    }
+
+    /// 多選拷貝：同一人發的只放文字（一則一行）；有不同人時，換人就加一行「名字：」
+    private func copySelected(_ sel: Set<Int64>) {
+        let ms = items.filter { sel.contains($0.id) }.sorted { $0.id < $1.id }
+        let multipleSenders = Set(ms.map { telegram.senderKey(of: $0) }).count > 1
+        var lines: [String] = []
+        var lastSender: Int64?
+        for m in ms {
+            let text = Self.plainText(of: m)
+            guard !text.isEmpty else { continue }
+            if multipleSenders {
+                let key = telegram.senderKey(of: m)
+                if key != lastSender {
+                    if !lines.isEmpty { lines.append("") }
+                    lines.append(displayName(of: m) + "：")
+                    lastSender = key
+                }
+            }
+            lines.append(text)
+        }
+        guard !lines.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
+        selectedIds = nil
+        telegram.showToast(L("已拷貝 %@ 則訊息", "\(ms.count)"))
+    }
+
+    /// 可拷貝的文字：文字訊息、媒體說明；其他類型用預覽文字（例如「🖼 圖片」）
+    static func plainText(of m: Message) -> String {
+        switch m.content {
+        case .messageText(let t): return t.text.text
+        case .messagePhoto(let p) where !p.caption.text.isEmpty: return p.caption.text
+        case .messageVideo(let v) where !v.caption.text.isEmpty: return v.caption.text
+        case .messageAnimation(let a) where !a.caption.text.isEmpty: return a.caption.text
+        case .messageDocument(let d) where !d.caption.text.isEmpty: return d.caption.text
+        default: return m.content.previewText
+        }
     }
 
     // MARK: - 轉傳列
