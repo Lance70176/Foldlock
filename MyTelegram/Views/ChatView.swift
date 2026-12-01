@@ -45,6 +45,9 @@ struct ChatView: View {
     @State private var mentionResults: [User] = []
     @State private var mentionIndex = 0
     @State private var mentionTask: Task<Void, Never>?
+    /// 輸入框游標（UTF-16）：@ 可以打在文字中間，只看游標前面
+    @State private var caret = 0
+    @State private var caretRequest: Int?
     /// 選過、沒有 username 的人：送出時把名字標成提及連結
     @State private var nameMentions: [NameMention] = []
     struct NameMention { let name: String; let userId: Int64 }
@@ -411,6 +414,7 @@ struct ChatView: View {
             draftChanged(new)
             updateMentions(new)
         }
+        .onChange(of: caret) { _, _ in updateMentions(draft) }
         .onDisappear {
             removePasteMonitor()
             draftSaveTask?.cancel()
@@ -880,7 +884,8 @@ struct ChatView: View {
 
             // 超過 8 行就在框內捲動；Shift＋Enter／Option＋Enter 換行，單按 Enter 送出
             ComposerTextView(
-                text: $draft, focusRequest: $composerFocused, fontSize: fontSize,
+                text: $draft, focusRequest: $composerFocused,
+                caret: $caret, caretRequest: $caretRequest, fontSize: fontSize,
                 onReturn: {
                     if !mentionResults.isEmpty {
                         pickMention(mentionResults[min(mentionIndex, mentionResults.count - 1)])
@@ -1082,19 +1087,23 @@ struct ChatView: View {
         }
     }
 
-    /// 輸入框最後是「@字」（@ 前面是開頭或空白）→ 回傳 @ 後面的字
-    static func mentionQuery(in text: String) -> String? {
-        guard let at = text.lastIndex(of: "@") else { return nil }
+    /// 游標前面是「@字」（@ 前面是開頭或空白）→ 回傳 @ 的位置和後面的字；caret 是 UTF-16 位移
+    static func mentionQuery(in text: String, caret: Int) -> (at: String.Index, query: String)? {
+        let u16 = text.utf16
+        let off = min(max(caret, 0), u16.count)
+        guard let end = u16.index(u16.startIndex, offsetBy: off).samePosition(in: text) else { return nil }
+        let before = text[..<end]
+        guard let at = before.lastIndex(of: "@") else { return nil }
         if at != text.startIndex, !text[text.index(before: at)].isWhitespace { return nil }
-        let q = text[text.index(after: at)...]
+        let q = before[before.index(after: at)...]
         guard q.count <= 32, !q.contains(where: { $0.isWhitespace }) else { return nil }
-        return String(q)
+        return (at, String(q))
     }
 
     private func updateMentions(_ text: String) {
         mentionTask?.cancel()
         if text.isEmpty { nameMentions = [] }
-        guard canMention, editing == nil, let q = Self.mentionQuery(in: text) else {
+        guard canMention, editing == nil, let q = Self.mentionQuery(in: text, caret: caret)?.query else {
             mentionResults = []
             return
         }
@@ -1114,15 +1123,22 @@ struct ChatView: View {
 
     /// 帶入：有 username 用 @username；沒有就放名字，送出時標成提及連結
     private func pickMention(_ u: User) {
-        guard let at = draft.lastIndex(of: "@") else { return }
-        let head = String(draft[..<at])
+        guard let m = Self.mentionQuery(in: draft, caret: caret) else { return }
+        let head = String(draft[..<m.at])
+        // 只換掉「@字」，游標後面原本的內容留著
+        let tailStart = draft.index(m.at, offsetBy: m.query.count + 1)
+        var tail = String(draft[tailStart...])
+        if tail.first == " " { tail.removeFirst() }
+        let insert: String
         if let un = u.usernames?.activeUsernames.first {
-            draft = head + "@\(un) "
+            insert = "@\(un) "
         } else {
             let name = Self.fullName(u)
-            draft = head + name + " "
+            insert = name + " "
             nameMentions.append(NameMention(name: name, userId: u.id))
         }
+        caretRequest = (head + insert).utf16.count
+        draft = head + insert + tail
         mentionTask?.cancel()
         mentionResults = []
         composerFocused = true

@@ -9,6 +9,10 @@ struct ComposerTextView: NSViewRepresentable {
     @Binding var text: String
     /// 設成 true → 讓輸入框取得焦點，完成後自動改回 false
     @Binding var focusRequest: Bool
+    /// 游標位置（UTF-16 位移），跟著輸入框即時更新（@提及用）
+    @Binding var caret: Int
+    /// 程式改內容時要把游標放哪（UTF-16）；nil = 放最後。套用後自動改回 nil
+    @Binding var caretRequest: Int?
     var fontSize: CGFloat
     var maxLines: Int = 8
     /// 單按 Enter（沒有 Shift／Option）
@@ -53,9 +57,17 @@ struct ComposerTextView: NSViewRepresentable {
         if tv.font?.pointSize != fontSize { tv.font = .systemFont(ofSize: fontSize) }
         // 程式改了內容（帶入 @提及、插入表情、送出後清空、開始編輯）；輸入法選字中不要動
         if tv.string != text, !tv.hasMarkedText() {
+            let len = (text as NSString).length
+            let loc = min(max(caretRequest ?? len, 0), len)
+            context.coordinator.programmatic = true
             tv.string = text
-            tv.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+            tv.setSelectedRange(NSRange(location: loc, length: 0))
             tv.scrollRangeToVisible(tv.selectedRange())
+            context.coordinator.programmatic = false
+            DispatchQueue.main.async {
+                caret = loc
+                if caretRequest != nil { caretRequest = nil }
+            }
         }
         if focusRequest {
             DispatchQueue.main.async {
@@ -99,12 +111,21 @@ struct ComposerTextView: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: ComposerTextView
         weak var textView: NSTextView?
+        /// updateNSView 正在改內容：別在 SwiftUI 更新畫面途中回寫 binding
+        var programmatic = false
 
         init(_ parent: ComposerTextView) { self.parent = parent }
 
         func textDidChange(_ notification: Notification) {
             guard let tv = textView, !tv.hasMarkedText() else { return }
             parent.text = tv.string
+            parent.caret = tv.selectedRange().location
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard !programmatic, let tv = textView, !tv.hasMarkedText() else { return }
+            let loc = tv.selectedRange().location
+            if parent.caret != loc { parent.caret = loc }
         }
 
         func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
