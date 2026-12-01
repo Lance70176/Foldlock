@@ -1171,18 +1171,22 @@ struct ChatView: View {
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(Array(mentionResults.enumerated()), id: \.element.id) { i, u in
+                        // 選中那列：實心主題色＋白字（跟官方一樣），其他列維持淡色
+                        let picked = i == mentionIndex
                         Button { pickMention(u) } label: {
                             HStack(spacing: 10) {
                                 Avatar(title: Self.fullName(u), id: u.id, photo: u.profilePhoto?.small,
                                        minithumbnail: u.profilePhoto?.minithumbnail, size: 28)
                                 Text(Self.fullName(u)).lineLimit(1)
+                                    .foregroundStyle(picked ? AnyShapeStyle(Color.white) : AnyShapeStyle(.primary))
                                 if let un = u.usernames?.activeUsernames.first {
-                                    Text("@" + un).foregroundStyle(.secondary).lineLimit(1)
+                                    Text("@" + un).lineLimit(1)
+                                        .foregroundStyle(picked ? AnyShapeStyle(Color.white.opacity(0.8)) : AnyShapeStyle(.secondary))
                                 }
                                 Spacer()
                             }
                             .padding(.horizontal, 14).padding(.vertical, 5)
-                            .background(i == mentionIndex ? AccentTheme.current.color.opacity(0.15) : .clear)
+                            .background(picked ? AccentTheme.current.color : .clear)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
