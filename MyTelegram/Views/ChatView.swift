@@ -1171,18 +1171,22 @@ struct ChatView: View {
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(Array(mentionResults.enumerated()), id: \.element.id) { i, u in
+                        // 選中那列：實心主題色＋白字（跟官方一樣），其他列維持淡色
+                        let picked = i == mentionIndex
                         Button { pickMention(u) } label: {
                             HStack(spacing: 10) {
                                 Avatar(title: Self.fullName(u), id: u.id, photo: u.profilePhoto?.small,
                                        minithumbnail: u.profilePhoto?.minithumbnail, size: 28)
                                 Text(Self.fullName(u)).lineLimit(1)
+                                    .foregroundStyle(picked ? AnyShapeStyle(Color.white) : AnyShapeStyle(.primary))
                                 if let un = u.usernames?.activeUsernames.first {
-                                    Text("@" + un).foregroundStyle(.secondary).lineLimit(1)
+                                    Text("@" + un).lineLimit(1)
+                                        .foregroundStyle(picked ? AnyShapeStyle(Color.white.opacity(0.8)) : AnyShapeStyle(.secondary))
                                 }
                                 Spacer()
                             }
                             .padding(.horizontal, 14).padding(.vertical, 5)
-                            .background(i == mentionIndex ? AccentTheme.current.color.opacity(0.15) : .clear)
+                            .background(picked ? AccentTheme.current.color : .clear)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -1591,6 +1595,13 @@ private struct Bubble: View {
             }
         case .messageSticker(let s):
             StickerView(sticker: s.sticker)
+        case .messageAnimatedEmoji(let e):
+            // 單一 emoji：有動畫就播（跟手機一樣大、不加泡泡），沒有就放大字
+            if let s = e.animatedEmoji.sticker {
+                StickerView(sticker: s, maxSide: 120)
+            } else {
+                Text(e.emoji).font(.system(size: 64))
+            }
         default:
             VStack(alignment: .leading, spacing: 6) {
                 if let preview = linkPreview, preview.showAboveText { LinkPreviewCard(preview: preview, outgoing: false) }
@@ -1663,7 +1674,7 @@ private struct Bubble: View {
 
     private var hasBubble: Bool {
         switch message.content {
-        case .messageSticker, .messageVideoNote: return false
+        case .messageSticker, .messageVideoNote, .messageAnimatedEmoji: return false
         default: return true
         }
     }
@@ -1858,6 +1869,17 @@ private struct Bubble: View {
             VStack(alignment: outgoing ? .trailing : .leading, spacing: 4) {
                 senderLabel
                 StickerView(sticker: s.sticker)
+                floatingMeta
+            }
+        case .messageAnimatedEmoji(let e):
+            // 單一 emoji：有動畫就播，跟貼圖一樣不加泡泡
+            VStack(alignment: outgoing ? .trailing : .leading, spacing: 4) {
+                senderLabel
+                if let s = e.animatedEmoji.sticker {
+                    StickerView(sticker: s, maxSide: 120)
+                } else {
+                    Text(e.emoji).font(.system(size: 64))
+                }
                 floatingMeta
             }
         default:

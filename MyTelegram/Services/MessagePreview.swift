@@ -14,6 +14,8 @@ extension MessageContent {
         case .messageVoiceNote: return L("🎤 語音訊息")
         case .messageVideoNote: return L("📹 影片訊息")
         case .messageSticker(let s): return L("%@ 貼圖", s.sticker.emoji)
+        case .messageAnimatedEmoji(let e): return e.emoji
+        case .messageDice(let d): return d.value > 0 ? "\(d.emoji) \(d.value)" : d.emoji
         case .messageLocation: return L("📍 位置")
         case .messageContact(let c): return "👤 \(c.contact.firstName) \(c.contact.lastName)"
         case .messagePoll(let p): return "📊 \(p.poll.question.text)"
