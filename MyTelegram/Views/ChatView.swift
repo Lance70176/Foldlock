@@ -1591,6 +1591,13 @@ private struct Bubble: View {
             }
         case .messageSticker(let s):
             StickerView(sticker: s.sticker)
+        case .messageAnimatedEmoji(let e):
+            // 單一 emoji：有動畫就播（跟手機一樣大、不加泡泡），沒有就放大字
+            if let s = e.animatedEmoji.sticker {
+                StickerView(sticker: s, maxSide: 120)
+            } else {
+                Text(e.emoji).font(.system(size: 64))
+            }
         default:
             VStack(alignment: .leading, spacing: 6) {
                 if let preview = linkPreview, preview.showAboveText { LinkPreviewCard(preview: preview, outgoing: false) }
@@ -1663,7 +1670,7 @@ private struct Bubble: View {
 
     private var hasBubble: Bool {
         switch message.content {
-        case .messageSticker, .messageVideoNote: return false
+        case .messageSticker, .messageVideoNote, .messageAnimatedEmoji: return false
         default: return true
         }
     }
@@ -1858,6 +1865,17 @@ private struct Bubble: View {
             VStack(alignment: outgoing ? .trailing : .leading, spacing: 4) {
                 senderLabel
                 StickerView(sticker: s.sticker)
+                floatingMeta
+            }
+        case .messageAnimatedEmoji(let e):
+            // 單一 emoji：有動畫就播，跟貼圖一樣不加泡泡
+            VStack(alignment: outgoing ? .trailing : .leading, spacing: 4) {
+                senderLabel
+                if let s = e.animatedEmoji.sticker {
+                    StickerView(sticker: s, maxSide: 120)
+                } else {
+                    Text(e.emoji).font(.system(size: 64))
+                }
                 floatingMeta
             }
         default:
