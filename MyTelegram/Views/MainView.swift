@@ -521,7 +521,15 @@ struct MainView: View {
                     showDraft: !chat.draftText.isEmpty && selection != chat.id,
                     selected: selection == chat.id
                 )
-                // L3：選取列用主題色圓角底＋白字（不用系統選取色）
+                // L3：選取列用主題色圓角底＋白字（不用系統選取色）。
+                // 底色畫在列的內容上、不用 listRowBackground：聊天因新訊息重新排序時，
+                // List 的列背景會留在舊位置沒更新，變成白字配白底
+                // 往外延伸到原本列背景的大小（左右各 10、上下各 3.5）
+                .background(
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(selection == chat.id ? AnyShapeStyle(AccentTheme.current.color) : AnyShapeStyle(Color.clear))
+                        .padding(.horizontal, -10).padding(.vertical, -3.5)
+                )
                 .contentShape(Rectangle())
                 // 滑鼠按下就切換（跟官方一樣），不用等放開；
                 // 再點一次已選取的聊天：放開時捲到最新訊息
@@ -543,11 +551,7 @@ struct MainView: View {
                             pressingChat = nil
                         }
                 )
-                .listRowBackground(
-                    RoundedRectangle(cornerRadius: 10)
-                        .fill(selection == chat.id ? AnyShapeStyle(AccentTheme.current.color) : AnyShapeStyle(Color.clear))
-                        .padding(.horizontal, 6)
-                )
+                .listRowBackground(Color.clear)
                 .contextMenu { chatMenu(chat) }
             }
             if !search.isEmpty, !messageResults.isEmpty {
