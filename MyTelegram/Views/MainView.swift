@@ -7,6 +7,8 @@ struct MainView: View {
     @State private var confirmLogout = false
     @FocusState private var searchFocused: Bool
     @State private var selection: Int64?
+    /// 聊天標題列 → ChatView 的傳話筒
+    @StateObject private var chatToolbar = ChatToolbarBridge()
     /// 正在按住的聊天列（按下就切換用）、按下時它是不是本來就選取了
     @State private var pressingChat: Int64?
     @State private var pressedWasSelected = false
@@ -80,7 +82,9 @@ struct MainView: View {
             .navigationSplitViewColumnWidth(min: 340, ideal: 390 * ui)
         } detail: {
             if let id = selection, let chat = telegram.chats[id] {
-                ChatView(chat: chat).id(id)
+                // 標題列掛在 .id(id) 外面：切換聊天時沿用同一組工具列，只更新內容
+                ChatView(chat: chat, toolbarBridge: chatToolbar).id(id)
+                    .modifier(ChatToolbar(chat: chat, bridge: chatToolbar))
             } else {
                 Text(L("選擇一個聊天開始傳訊息"))
                     .foregroundStyle(.secondary)
@@ -491,6 +495,25 @@ struct MainView: View {
         .help(L("新增"))
     }
 
+    /// 滑鼠按下就切換（跟官方一樣），不用等放開
+    private func pressChat(_ id: Int64) {
+        guard pressingChat != id else { return }
+        pressingChat = id
+        pressedWasSelected = selection == id
+        if !pressedWasSelected {
+            telegram.switchStartedAt[id] = .now
+            selection = id
+        }
+    }
+
+    /// 再點一次已選取的聊天：放開時捲到最新訊息
+    private func releaseChat(_ id: Int64) {
+        if pressedWasSelected, pressingChat == id {
+            NotificationCenter.default.post(name: .scrollChatToBottom, object: nil, userInfo: ["chatId": id])
+        }
+        pressingChat = nil
+    }
+
     private var chatListBody: some View {
         List {
             if search.isEmpty {
@@ -512,49 +535,26 @@ struct MainView: View {
                 }
             }
             ForEach(visibleChats) { chat in
-                ChatRow(
-                    chat: chat,
-                    isSaved: telegram.isSavedMessages(chat.id),
-                    pinned: chat.positions[search.isEmpty ? list : .main]?.isPinned ?? false,
-                    status: chat.lastMessage.flatMap { telegram.outgoingStatus(of: $0) },
-                    muted: telegram.isMuted(chat),
-                    typing: telegram.typingText(chatId: chat.id),
-                    online: telegram.isOnline(chatId: chat.id),
-                    showDraft: !chat.draftText.isEmpty && selection != chat.id,
-                    selected: selection == chat.id
+                // 包成 Equatable 列：換選取時只有新舊兩列重算，其他列（含右鍵選單）略過
+                ChatListRow(
+                    row: ChatRow(
+                        chat: chat,
+                        isSaved: telegram.isSavedMessages(chat.id),
+                        pinned: chat.positions[search.isEmpty ? list : .main]?.isPinned ?? false,
+                        status: chat.lastMessage.flatMap { telegram.outgoingStatus(of: $0) },
+                        muted: telegram.isMuted(chat),
+                        typing: telegram.typingText(chatId: chat.id),
+                        online: telegram.isOnline(chatId: chat.id),
+                        showDraft: !chat.draftText.isEmpty && selection != chat.id,
+                        selected: selection == chat.id
+                    ),
+                    menuKey: search.isEmpty ? list : .main,
+                    folders: telegram.folders,
+                    onPress: { pressChat(chat.id) },
+                    onRelease: { releaseChat(chat.id) },
+                    menu: { chatMenu(chat) }
                 )
-                // L3：選取列用主題色圓角底＋白字（不用系統選取色）。
-                // 底色畫在列的內容上、不用 listRowBackground：聊天因新訊息重新排序時，
-                // List 的列背景會留在舊位置沒更新，變成白字配白底
-                // 往外延伸到原本列背景的大小（左右各 10、上下各 3.5）
-                .background(
-                    RoundedRectangle(cornerRadius: 10)
-                        .fill(selection == chat.id ? AnyShapeStyle(AccentTheme.current.color) : AnyShapeStyle(Color.clear))
-                        .padding(.horizontal, -10).padding(.vertical, -3.5)
-                )
-                .contentShape(Rectangle())
-                // 滑鼠按下就切換（跟官方一樣），不用等放開；
-                // 再點一次已選取的聊天：放開時捲到最新訊息
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { _ in
-                            guard pressingChat != chat.id else { return }
-                            pressingChat = chat.id
-                            pressedWasSelected = selection == chat.id
-                            if !pressedWasSelected {
-                                telegram.switchStartedAt[chat.id] = .now
-                                selection = chat.id
-                            }
-                        }
-                        .onEnded { _ in
-                            if pressedWasSelected, pressingChat == chat.id {
-                                NotificationCenter.default.post(name: .scrollChatToBottom, object: nil, userInfo: ["chatId": chat.id])
-                            }
-                            pressingChat = nil
-                        }
-                )
-                .listRowBackground(Color.clear)
-                .contextMenu { chatMenu(chat) }
+                .equatable()
             }
             if !search.isEmpty, !messageResults.isEmpty {
                 Section(L("訊息")) {
@@ -582,6 +582,45 @@ struct MainView: View {
                     .foregroundStyle(.secondary)
             }
         }
+    }
+}
+
+/// 聊天列表的一列（含按下切換、選取底色、右鍵選單）。
+///
+/// 只比較顯示用的資料（ChatRow 的內容、右鍵選單依賴的列表）；動作閉包不比較。
+/// 換選取時其他列判定沒變就整列略過，不必重建每列的右鍵選單（macOS 會立即建好 NSMenu）。
+private struct ChatListRow<Menu: View>: View, Equatable {
+    let row: ChatRow
+    /// 右鍵選單依目前列表顯示置頂狀態、列出資料夾
+    let menuKey: ChatListKey
+    let folders: [ChatFolderInfo]
+    let onPress: () -> Void
+    let onRelease: () -> Void
+    @ViewBuilder let menu: () -> Menu
+
+    static func == (a: Self, b: Self) -> Bool {
+        a.row == b.row && a.menuKey == b.menuKey && a.folders == b.folders
+    }
+
+    var body: some View {
+        row
+            // L3：選取列用主題色圓角底＋白字（不用系統選取色）。
+            // 底色畫在列的內容上、不用 listRowBackground：聊天因新訊息重新排序時，
+            // List 的列背景會留在舊位置沒更新，變成白字配白底
+            // 往外延伸到原本列背景的大小（左右各 10、上下各 3.5）
+            .background(
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(row.selected ? AnyShapeStyle(AccentTheme.current.color) : AnyShapeStyle(Color.clear))
+                    .padding(.horizontal, -10).padding(.vertical, -3.5)
+            )
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in onPress() }
+                    .onEnded { _ in onRelease() }
+            )
+            .listRowBackground(Color.clear)
+            .contextMenu { menu() }
     }
 }
 
@@ -713,7 +752,13 @@ private struct ArchiveRow: View {
     }
 }
 
-private struct ChatRow: View {
+private struct ChatRow: View, Equatable {
+    static func == (a: Self, b: Self) -> Bool {
+        a.chat == b.chat && a.isSaved == b.isSaved && a.pinned == b.pinned && a.status == b.status
+            && a.muted == b.muted && a.typing == b.typing && a.online == b.online
+            && a.showDraft == b.showDraft && a.selected == b.selected
+    }
+
     let chat: ChatItem
     /// 跟自己的聊天：顯示書籤圖示與「儲存的訊息」，跟官方 App 一樣
     let isSaved: Bool
