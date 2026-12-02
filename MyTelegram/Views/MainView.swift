@@ -321,18 +321,20 @@ struct MainView: View {
     private enum SidebarTab { case contacts, chats }
 
     private var bottomBar: some View {
-        HStack(spacing: 0) {
+        // 三個圖示靠近一點，膠囊只包住內容並置中（跟官方一樣）
+        HStack(spacing: 8) {
             tabButton(.contacts, symbol: "person.crop.circle.fill", help: L("聯絡人"))
             tabButton(.chats, symbol: "bubble.left.and.bubble.right.fill", help: L("聊天"))
             accountMenu
-                .frame(maxWidth: .infinity)
+                .frame(width: 52)
         }
         .frame(height: 34)
         .padding(.horizontal, 6).padding(.vertical, 4)
         .background(Capsule().fill(Color.chatSurface))
         .overlay(Capsule().strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
         .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
-        .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 10)
+        .frame(maxWidth: .infinity)
+        .padding(.top, 6).padding(.bottom, 10)
     }
 
     private func tabButton(_ t: SidebarTab, symbol: String, help: String) -> some View {
@@ -348,7 +350,6 @@ struct MainView: View {
                         Circle().fill(AccentTheme.current.color).frame(width: 7, height: 7).offset(x: -10, y: 4)
                     }
                 }
-                .frame(maxWidth: .infinity)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
