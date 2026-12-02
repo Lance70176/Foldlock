@@ -24,8 +24,23 @@ extension MessageContent {
         case .messageChatJoinByLink: return L("透過連結加入群組")
         case .messageChatDeleteMember: return L("離開了群組")
         case .messagePinMessage: return L("置頂了一則訊息")
-        default: return L("（不支援的訊息類型）")
+        case .messageLiveLocation: return L("📍 即時位置")
+        case .messageVenue(let v): return "📍 \(v.venue.title)"
+        case .messageStory: return L("📖 限時動態")
+        case .messageGame(let g): return "🎮 \(g.game.title)"
+        case .messageChecklist: return L("☑️ 待辦清單")
+        case .messageInvoice: return L("🧾 帳單")
+        case .messagePaidMedia: return L("⭐️ 付費內容")
+        case .messageUnsupported: return L("（這則訊息需要較新版本的 Telegram）")
+        // 其他沒處理的類型：把 TDLib 類型名稱帶出來，方便知道是什麼
+        default: return L("（不支援的訊息類型）") + " " + typeName
         }
+    }
+
+    /// TDLib 的類型名稱，例如 messageStory
+    var typeName: String {
+        let d = String(describing: self)
+        return String(d.prefix { $0 != "(" })
     }
 
     private func labeled(_ label: String, _ caption: String) -> String {
