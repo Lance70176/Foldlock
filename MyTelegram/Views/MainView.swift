@@ -31,6 +31,8 @@ struct MainView: View {
     @State private var creating: NewChatKind?
     /// 我的資料（帳號選單 →「我的資料…」）
     @State private var editingProfile = false
+    /// 底部分頁：聯絡人／聊天
+    @State private var tab: SidebarTab = .chats
 
     private var visibleChats: [ChatItem] {
         // 搜尋時一律從「全部」找，比較符合直覺
@@ -73,63 +75,6 @@ struct MainView: View {
                 Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 1)
             }
             .navigationSplitViewColumnWidth(min: 340, ideal: 390 * ui)
-            .toolbar {
-                ToolbarItem {
-                    // D3：帳號切換（每個帳號後面顯示未讀數）
-                    Menu {
-                        // 跟官方一樣：最上面是自己的名字、電話、用戶名稱，點了編輯個人資料
-                        if let me = telegram.me {
-                            Section {
-                                Button { editingProfile = true } label: {
-                                    let phone = TelegramService.formatPhone(me.phoneNumber)
-                                    let handle = me.usernames?.activeUsernames.first.map { "@\($0)" }
-                                    Text(accounts.displayName(accounts.activeId))
-                                    Text([phone, handle ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
-                                }
-                                Button(L("我的資料…")) { editingProfile = true }
-                                SettingsLink { Text(L("設定…")) }
-                            }
-                        }
-                        Section(L("帳號")) {
-                            ForEach(accounts.records) { r in
-                                Button {
-                                    accounts.activate(r.id)
-                                } label: {
-                                    let n = accounts.unread(r.id)
-                                    let title = accounts.displayName(r.id) + (n > 0 ? "  (\(n))" : "")
-                                    if r.id == accounts.activeId {
-                                        Label(title, systemImage: "checkmark")
-                                    } else {
-                                        Text(title)
-                                    }
-                                }
-                            }
-                        }
-                        Button(L("新增帳號…")) { accounts.addAccount() }
-                            .disabled(accounts.addingId != nil || accounts.records.count >= AccountManager.maxAccounts)
-                        Divider()
-                        Button(L("登出此帳號…"), role: .destructive) { confirmLogout = true }
-                    } label: {
-                        // 其他帳號有未讀：小紅點
-                        let otherUnread = accounts.records.contains { $0.id != accounts.activeId && accounts.unread($0.id) > 0 }
-                        if let img = accountAvatarImage(dot: otherUnread) {
-                            // 工具列 Menu 只會可靠地顯示圖片，所以把圓形頭像＋紅點畫成一張圖
-                            Image(nsImage: img)
-                        } else {
-                            Image(systemName: "person.crop.circle")
-                                .overlay(alignment: .topTrailing) {
-                                    if otherUnread {
-                                        Circle().fill(Color.red).frame(width: 7, height: 7).offset(x: 3, y: -2)
-                                    }
-                                }
-                        }
-                    }
-                    .help(accounts.displayName(accounts.activeId))
-                    .task(id: telegram.me?.profilePhoto?.small.id) {
-                        telegram.download(telegram.me?.profilePhoto?.small, priority: 1)
-                    }
-                }
-            }
         } detail: {
             if let id = selection, let chat = telegram.chats[id] {
                 ChatView(chat: chat).id(id)
@@ -360,26 +305,126 @@ struct MainView: View {
                 composeMenu
             }
             .padding(.leading, 10).padding(.trailing, 6).padding(.top, 8).padding(.bottom, 6)
-            chatListBody
+            if tab == .contacts {
+                ContactsList(search: search)
+            } else {
+                chatListBody
+            }
+            bottomBar
+        }
+        .background(Color.sidebarSurface)
+    }
+
+
+    // MARK: - 底部分頁列（跟官方一樣：聯絡人／聊天／設定；不做電話）
+
+    private enum SidebarTab { case contacts, chats }
+
+    private var bottomBar: some View {
+        HStack(spacing: 0) {
+            tabButton(.contacts, symbol: "person.crop.circle.fill", help: L("聯絡人"))
+            tabButton(.chats, symbol: "bubble.left.and.bubble.right.fill", help: L("聊天"))
+            accountMenu
+                .frame(maxWidth: .infinity)
+        }
+        .frame(height: 34)
+        .padding(.horizontal, 6).padding(.vertical, 4)
+        .background(Capsule().fill(Color.chatSurface))
+        .overlay(Capsule().strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
+        .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 10)
+    }
+
+    private func tabButton(_ t: SidebarTab, symbol: String, help: String) -> some View {
+        let on = tab == t
+        return Button { tab = t } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 17))
+                .foregroundStyle(on ? AccentTheme.current.color : Color.secondary)
+                .frame(width: 52, height: 30)
+                .background(Capsule().fill(on ? Color.primary.opacity(0.08) : .clear))
+                .overlay(alignment: .topTrailing) {
+                    if t == .chats, !on, let n = telegram.unreadChats[.main], n > 0 {
+                        Circle().fill(AccentTheme.current.color).frame(width: 7, height: 7).offset(x: -10, y: 4)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
+    /// 設定分頁：目前帳號的頭像，點開是帳號選單（D3：帳號切換，每個帳號後面顯示未讀數）
+    private var accountMenu: some View {
+        Menu {
+            // 跟官方一樣：最上面是自己的名字、電話、用戶名稱，點了編輯個人資料
+            if let me = telegram.me {
+                Section {
+                    Button { editingProfile = true } label: {
+                        let phone = TelegramService.formatPhone(me.phoneNumber)
+                        let handle = me.usernames?.activeUsernames.first.map { "@\($0)" }
+                        Text(accounts.displayName(accounts.activeId))
+                        Text([phone, handle ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                    }
+                    Button(L("我的資料…")) { editingProfile = true }
+                    SettingsLink { Text(L("設定…")) }
+                }
+            }
+            Section(L("帳號")) {
+                ForEach(accounts.records) { r in
+                    Button {
+                        accounts.activate(r.id)
+                    } label: {
+                        let n = accounts.unread(r.id)
+                        let title = accounts.displayName(r.id) + (n > 0 ? "  (\(n))" : "")
+                        if r.id == accounts.activeId {
+                            Label(title, systemImage: "checkmark")
+                        } else {
+                            Text(title)
+                        }
+                    }
+                }
+            }
+            Button(L("新增帳號…")) { accounts.addAccount() }
+                .disabled(accounts.addingId != nil || accounts.records.count >= AccountManager.maxAccounts)
+            Divider()
+            Button(L("登出此帳號…"), role: .destructive) { confirmLogout = true }
+        } label: {
+            // 其他帳號有未讀：小紅點
+            let otherUnread = accounts.records.contains { $0.id != accounts.activeId && accounts.unread($0.id) > 0 }
+            // Menu 標籤只會可靠地顯示圖片，所以把圓形頭像＋紅點畫成一張圖
+            Image(nsImage: accountAvatarImage(dot: otherUnread))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(accounts.displayName(accounts.activeId))
+        .task(id: telegram.me?.profilePhoto?.small.id) {
+            telegram.download(telegram.me?.profilePhoto?.small, priority: 1)
         }
     }
 
-    /// 工具列帳號按鈕：目前帳號的圓形頭像（還沒下載好或沒設頭像就回傳 nil，改顯示人像圖示）
-    private func accountAvatarImage(dot: Bool) -> NSImage? {
-        guard let path = telegram.localPath(for: telegram.me?.profilePhoto?.small),
-              let photo = ImageCache.image(atPath: path) else { return nil }
-        let side: CGFloat = 20, canvas = NSSize(width: 22, height: 22)
+    /// 底部分頁列帳號按鈕：目前帳號的圓形頭像（還沒下載好或沒設頭像就用人像圖示）＋其他帳號未讀紅點
+    private func accountAvatarImage(dot: Bool) -> NSImage {
+        let photo = telegram.localPath(for: telegram.me?.profilePhoto?.small).flatMap { ImageCache.image(atPath: $0) }
+        let side: CGFloat = 24, canvas = NSSize(width: 27, height: 27)
         let img = NSImage(size: canvas, flipped: false) { _ in
             let circle = NSRect(x: 0, y: 0, width: side, height: side)
-            NSGraphicsContext.saveGraphicsState()
-            NSBezierPath(ovalIn: circle).addClip()
-            // 等比填滿（裁掉多的邊）
-            let s = photo.size, scale = max(side / max(s.width, 1), side / max(s.height, 1))
-            let w = s.width * scale, h = s.height * scale
-            photo.draw(in: NSRect(x: (side - w) / 2, y: (side - h) / 2, width: w, height: h))
-            NSGraphicsContext.restoreGraphicsState()
+            if let photo {
+                NSGraphicsContext.saveGraphicsState()
+                NSBezierPath(ovalIn: circle).addClip()
+                // 等比填滿（裁掉多的邊）
+                let s = photo.size, scale = max(side / max(s.width, 1), side / max(s.height, 1))
+                let w = s.width * scale, h = s.height * scale
+                photo.draw(in: NSRect(x: (side - w) / 2, y: (side - h) / 2, width: w, height: h))
+                NSGraphicsContext.restoreGraphicsState()
+            } else if let sym = NSImage(systemSymbolName: "person.crop.circle.fill", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: side, weight: .regular).applying(.init(hierarchicalColor: .secondaryLabelColor))) {
+                sym.draw(in: circle)
+            }
             if dot {
-                let r = NSRect(x: canvas.width - 8, y: canvas.height - 8, width: 8, height: 8)
+                let r = NSRect(x: canvas.width - 9, y: canvas.height - 9, width: 9, height: 9)
                 NSColor.windowBackgroundColor.setFill(); NSBezierPath(ovalIn: r.insetBy(dx: -1, dy: -1)).fill()
                 NSColor.systemRed.setFill(); NSBezierPath(ovalIn: r).fill()
             }
@@ -898,6 +943,71 @@ struct ChatPreview: View {
         .frame(width: 440, height: 520)
         .task {
             items = await telegram.previewHistory(chat.id)
+            loaded = true
+        }
+    }
+}
+
+/// 底部「聯絡人」分頁：上線中的排前面，點一下開私聊
+private struct ContactsList: View {
+    @EnvironmentObject private var telegram: TelegramService
+    @AppStorage(UIScale.key) private var ui = UIScale.default
+    let search: String
+    @State private var contacts: [Int64] = []
+    @State private var loaded = false
+
+    private func isOnline(_ id: Int64) -> Bool {
+        if case .userStatusOnline? = telegram.userStatus[id] { return true }
+        return false
+    }
+
+    private var visible: [Int64] {
+        let base = contacts.filter { $0 != telegram.me?.id }
+        let filtered = search.isEmpty ? base : base.filter { id in
+            telegram.userDisplayName(id).localizedCaseInsensitiveContains(search)
+                || (telegram.users[id]?.usernames?.activeUsernames ?? []).contains { $0.localizedCaseInsensitiveContains(search) }
+        }
+        // 上線中優先，其餘維持名字順序
+        return filtered.filter(isOnline) + filtered.filter { !isOnline($0) }
+    }
+
+    var body: some View {
+        List(visible, id: \.self) { id in
+            let u = telegram.users[id]
+            Button {
+                Task { await telegram.openUser(id) }
+            } label: {
+                HStack(spacing: 10) {
+                    Avatar(title: telegram.userDisplayName(id), id: id,
+                           photo: u?.profilePhoto?.small, minithumbnail: u?.profilePhoto?.minithumbnail, size: 40 * ui)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(telegram.userDisplayName(id))
+                            .font(.system(size: 14 * ui, weight: .medium))
+                            .lineLimit(1)
+                        Text(telegram.statusText(userId: id))
+                            .font(.system(size: 12 * ui))
+                            .foregroundStyle(isOnline(id) ? AccentTheme.current.color : .secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 3)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .scrollContentBackground(.hidden)
+        .background(Color.sidebarSurface)
+        .overlay {
+            if !loaded {
+                ProgressView()
+            } else if visible.isEmpty {
+                Text(contacts.isEmpty ? L("沒有聯絡人") : L("找不到符合的聯絡人"))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .task {
+            contacts = await telegram.loadContacts()
             loaded = true
         }
     }
