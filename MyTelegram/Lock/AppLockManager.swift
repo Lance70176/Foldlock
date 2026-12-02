@@ -215,7 +215,14 @@ final class AppLockManager: ObservableObject {
         }
         // 切到背景就關鏡頭
         NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.stopFaceUnlock() }
+            MainActor.assumeIsolated {
+                self?.stopFaceUnlock()
+                self?.updateCameraGuard()
+            }
+        }
+        // 回到前景才開多人偵測（背景時沒畫面可偷看，鏡頭關掉省電）
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateCameraGuard() }
         }
         updateCameraGuard()
     }
@@ -232,10 +239,12 @@ final class AppLockManager: ObservableObject {
         cameraGuardEnabled = cameraPermission == .granted
     }
 
-    /// 只有「App 鎖啟用 + 偵測開啟 + 未上鎖 + 有權限」時才開攝影機；上鎖時關閉攝影機
+    /// 只有「App 鎖啟用 + 偵測開啟 + 未上鎖 + 有權限 + App 在前景」時才開攝影機；上鎖或切到背景就關閉
+    /// （相機服務全速串流約吃 10% CPU，背景時沒有東西需要防偷看）
     private func updateCameraGuard() {
         cameraPermission = CameraGuard.permission
-        if isEnabled, cameraGuardEnabled, !isLocked, !enrollingFace, cameraPermission == .granted {
+        if isEnabled, cameraGuardEnabled, !isLocked, !enrollingFace, cameraPermission == .granted,
+           NSApp?.isActive == true {
             cameraGuard.start()
         } else {
             cameraGuard.stop()

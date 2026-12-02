@@ -24,6 +24,11 @@ final class CameraGuard: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
     private let session = AVCaptureSession()
     private let queue = DispatchQueue(label: "MyTelegram.CameraGuard")
     private var configured = false
+    private var device: AVCaptureDevice?
+    /// 量測實際畫格率（診斷用：確認降幀有生效）
+    private var fpsWindowStart: Date?
+    private var fpsFrames = 0
+    private var fpsLogged = false
     private var lastAnalysis = Date.distantPast
     private var multiSince: Date?
 
@@ -46,7 +51,15 @@ final class CameraGuard: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
         queue.async { [self] in
             if !configured { configure() }
             multiSince = nil
-            if !session.isRunning { session.startRunning() }
+            guard !session.isRunning else { return }
+            // preset 會在 startRunning 時把畫格率重設回預設（30 fps）；
+            // 持有設定鎖跨過 startRunning、啟動後再設一次，才能讓低畫格率真的生效
+            let locked = (try? device?.lockForConfiguration()) != nil
+            session.startRunning()
+            if locked, let device { applyLowFrameRate(device) }
+            if locked { device?.unlockForConfiguration() }
+            fpsWindowStart = nil
+            fpsFrames = 0
         }
     }
 
@@ -64,7 +77,7 @@ final class CameraGuard: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
            let input = try? AVCaptureDeviceInput(device: device),
            session.canAddInput(input) {
             session.addInput(input)
-            lowerFrameRate(device)
+            self.device = device
         }
         let output = AVCaptureVideoDataOutput()
         output.alwaysDiscardsLateVideoFrames = true
@@ -74,23 +87,34 @@ final class CameraGuard: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
         configured = true
     }
 
-    /// 實測 Vision 分析每次約 2.7ms（M4），每秒 1 次只佔約 0.6% CPU；
-    /// 主要耗電來自攝影機本身，所以把畫格率降到硬體允許的最低值（目標 5 fps，預設是 30 fps）。
-    private func lowerFrameRate(_ device: AVCaptureDevice, target: Double = 5) {
+    /// 主要耗電來自攝影機本身（相機服務、ISP 全速跑），平常每 5 秒才分析一格，
+    /// 所以把畫格率壓到硬體允許的最低值（目標 2 fps；內建 FaceTime HD 每種格式最低都是 15 fps，
+    /// 實測舊寫法 23 fps → 15 fps）。呼叫端須持有 lockForConfiguration。
+    private func applyLowFrameRate(_ device: AVCaptureDevice, target: Double = 2) {
         let ranges = device.activeFormat.videoSupportedFrameRateRanges
         // 只用硬體確實支援的值；設定不支援的畫格率 AVFoundation 會直接丟例外
         let duration: CMTime
         if ranges.contains(where: { $0.minFrameRate <= target && target <= $0.maxFrameRate }) {
             duration = CMTime(value: 1, timescale: CMTimeScale(target))
         } else if let slowest = ranges.min(by: { $0.minFrameRate < $1.minFrameRate }) {
-            duration = slowest.maxFrameDuration // 最慢的可用畫格率
+            duration = slowest.maxFrameDuration
         } else {
             return
         }
-        guard (try? device.lockForConfiguration()) != nil else { return }
         device.activeVideoMinFrameDuration = duration
         device.activeVideoMaxFrameDuration = duration
-        device.unlockForConfiguration()
+    }
+
+    /// 每次啟動後量 10 秒實際畫格率，寫一次紀錄（只記第一次）
+    private func measureFrameRate(_ now: Date) {
+        guard !fpsLogged else { return }
+        guard let begin = fpsWindowStart else { fpsWindowStart = now; return }
+        fpsFrames += 1
+        let elapsed = now.timeIntervalSince(begin)
+        if elapsed >= 10 {
+            fpsLogged = true
+            NSLog("CameraGuard: 實測畫格率 %.1f fps", Double(fpsFrames) / elapsed)
+        }
     }
 
     // MARK: - AVCaptureVideoDataOutputSampleBufferDelegate（在 queue 上執行）
@@ -98,6 +122,7 @@ final class CameraGuard: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
                        from connection: AVCaptureConnection) {
         let now = Date()
+        measureFrameRate(now)
         let interval = multiSince == nil ? idleInterval : confirmInterval
         guard now.timeIntervalSince(lastAnalysis) >= interval,
               let pixels = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
