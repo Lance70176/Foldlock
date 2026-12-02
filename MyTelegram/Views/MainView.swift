@@ -376,12 +376,15 @@ struct MainView: View {
                     Button {
                         accounts.activate(r.id)
                     } label: {
+                        // 每個帳號前面放頭像，目前使用中的帳號頭像右下角打勾
                         let n = accounts.unread(r.id)
                         let title = accounts.displayName(r.id) + (n > 0 ? "  (\(n))" : "")
-                        if r.id == accounts.activeId {
-                            Label(title, systemImage: "checkmark")
-                        } else {
+                        Label {
                             Text(title)
+                        } icon: {
+                            Image(nsImage: Self.avatarImage(
+                                service: accounts.services[r.id], name: accounts.displayName(r.id),
+                                side: 20, check: r.id == accounts.activeId))
                         }
                     }
                 }
@@ -394,21 +397,32 @@ struct MainView: View {
             // 其他帳號有未讀：小紅點
             let otherUnread = accounts.records.contains { $0.id != accounts.activeId && accounts.unread($0.id) > 0 }
             // Menu 標籤只會可靠地顯示圖片，所以把圓形頭像＋紅點畫成一張圖
-            Image(nsImage: accountAvatarImage(dot: otherUnread))
+            Image(nsImage: Self.avatarImage(service: telegram, name: accounts.displayName(accounts.activeId),
+                                            side: 24, dot: otherUnread))
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
         .help(accounts.displayName(accounts.activeId))
-        .task(id: telegram.me?.profilePhoto?.small.id) {
-            telegram.download(telegram.me?.profilePhoto?.small, priority: 1)
+        .task(id: accounts.records.map { accounts.services[$0.id]?.me?.profilePhoto?.small.id ?? 0 }) {
+            // 所有帳號的頭像都先抓下來（選單裡要用）
+            for r in accounts.records {
+                let s = accounts.services[r.id]
+                s?.download(s?.me?.profilePhoto?.small, priority: 1)
+            }
         }
     }
 
-    /// 底部分頁列帳號按鈕：目前帳號的圓形頭像（還沒下載好或沒設頭像就用人像圖示）＋其他帳號未讀紅點
-    private func accountAvatarImage(dot: Bool) -> NSImage {
-        let photo = telegram.localPath(for: telegram.me?.profilePhoto?.small).flatMap { ImageCache.image(atPath: $0) }
-        let side: CGFloat = 24, canvas = NSSize(width: 27, height: 27)
+    /// 帳號圓形頭像（底部分頁列與帳號選單共用）。沒頭像就畫名字首字；
+    /// dot：其他帳號有未讀的紅點；check：帳號選單裡標示目前使用中的帳號
+    static func avatarImage(service: TelegramService?, name: String, side: CGFloat,
+                            dot: Bool = false, check: Bool = false) -> NSImage {
+        let photo = service.flatMap { s in
+            s.localPath(for: s.me?.profilePhoto?.small).flatMap { ImageCache.image(atPath: $0) }
+        }
+        let pad: CGFloat = dot || check ? 3 : 0
+        let canvas = NSSize(width: side + pad, height: side + pad)
+        let accent = NSColor(AccentTheme.current.color)
         let img = NSImage(size: canvas, flipped: false) { _ in
             let circle = NSRect(x: 0, y: 0, width: side, height: side)
             if let photo {
@@ -419,6 +433,14 @@ struct MainView: View {
                 let w = s.width * scale, h = s.height * scale
                 photo.draw(in: NSRect(x: (side - w) / 2, y: (side - h) / 2, width: w, height: h))
                 NSGraphicsContext.restoreGraphicsState()
+            } else if let first = name.trimmingCharacters(in: .whitespaces).first, service?.me != nil {
+                accent.setFill(); NSBezierPath(ovalIn: circle).fill()
+                let str = NSAttributedString(string: String(first).uppercased(), attributes: [
+                    .font: NSFont.systemFont(ofSize: side * 0.48, weight: .semibold),
+                    .foregroundColor: NSColor.white,
+                ])
+                let sz = str.size()
+                str.draw(at: NSPoint(x: (side - sz.width) / 2, y: (side - sz.height) / 2))
             } else if let sym = NSImage(systemSymbolName: "person.crop.circle.fill", accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(pointSize: side, weight: .regular).applying(.init(hierarchicalColor: .secondaryLabelColor))) {
                 sym.draw(in: circle)
@@ -427,6 +449,19 @@ struct MainView: View {
                 let r = NSRect(x: canvas.width - 9, y: canvas.height - 9, width: 9, height: 9)
                 NSColor.windowBackgroundColor.setFill(); NSBezierPath(ovalIn: r.insetBy(dx: -1, dy: -1)).fill()
                 NSColor.systemRed.setFill(); NSBezierPath(ovalIn: r).fill()
+            }
+            if check {
+                let d = side * 0.5
+                let r = NSRect(x: canvas.width - d, y: 0, width: d, height: d)
+                NSColor.windowBackgroundColor.setFill(); NSBezierPath(ovalIn: r.insetBy(dx: -1, dy: -1)).fill()
+                accent.setFill(); NSBezierPath(ovalIn: r).fill()
+                let mark = NSBezierPath()
+                mark.move(to: NSPoint(x: r.minX + d * 0.27, y: r.minY + d * 0.52))
+                mark.line(to: NSPoint(x: r.minX + d * 0.44, y: r.minY + d * 0.33))
+                mark.line(to: NSPoint(x: r.minX + d * 0.74, y: r.minY + d * 0.68))
+                mark.lineWidth = max(1.3, d * 0.14)
+                mark.lineCapStyle = .round; mark.lineJoinStyle = .round
+                NSColor.white.setStroke(); mark.stroke()
             }
             return true
         }
