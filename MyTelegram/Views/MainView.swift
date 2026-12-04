@@ -288,6 +288,11 @@ struct MainView: View {
     /// 搜尋欄只放在聊天列表這一欄上方（資料夾欄從頂端一路到底，跟官方一樣）
     private var chatList: some View {
         VStack(spacing: 0) {
+            // 常駐帳號列：多個帳號時才出現，點頭像直接切換，右上角是未讀數
+            if accounts.records.count > 1 {
+                AccountBar()
+                Divider()
+            }
             HStack(spacing: 4) {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -362,11 +367,8 @@ struct MainView: View {
     /// 設定分頁：目前帳號的頭像，點開是帳號選單。
     /// 用 AppKit 的 NSMenu 自己組：SwiftUI Menu 在這裡會把項目圖示吃掉，頭像和未讀徽章都出不來
     private var accountMenu: some View {
-        // 其他帳號有未讀：小紅點
-        let otherUnread = accounts.records.contains { $0.id != accounts.activeId && accounts.unread($0.id) > 0 }
-        return Button { showAccountMenu() } label: {
-            Image(nsImage: Self.avatarImage(service: telegram, name: accounts.displayName(accounts.activeId),
-                                            side: 24, dot: otherUnread))
+        Button { showAccountMenu() } label: {
+            Image(nsImage: Self.avatarImage(service: telegram, name: accounts.displayName(accounts.activeId), side: 24))
                 .frame(width: 52, height: 30)
                 .contentShape(Rectangle())
         }
@@ -387,22 +389,7 @@ struct MainView: View {
         menu.autoenablesItems = false
         let actions = MenuActions()
 
-        // 1. 帳號（最上面）：頭像、使用中的打勾、未讀數徽章（超過 99 顯示 99+）
-        for r in accounts.records {
-            let item = actions.item(accounts.displayName(r.id)) { [accounts] in accounts.activate(r.id) }
-            item.image = Self.avatarImage(service: accounts.services[r.id], name: accounts.displayName(r.id),
-                                          side: 22, check: r.id == accounts.activeId)
-            let n = accounts.unread(r.id)
-            if n > 0 { item.badge = NSMenuItemBadge(string: n > 99 ? "99+" : "\(n)") }
-            menu.addItem(item)
-        }
-        let add = actions.item(L("新增帳號…")) { [accounts] in accounts.addAccount() }
-        add.image = NSImage(systemSymbolName: "plus.circle", accessibilityDescription: nil)
-        add.isEnabled = accounts.addingId == nil && accounts.records.count < AccountManager.maxAccounts
-        menu.addItem(add)
-        menu.addItem(.separator())
-
-        // 2. 自己的資料與設定
+        // 自己的資料與設定
         if let me = telegram.me {
             let head = actions.item(accounts.displayName(accounts.activeId)) { editingProfile = true }
             let phone = TelegramService.formatPhone(me.phoneNumber)
@@ -413,6 +400,10 @@ struct MainView: View {
         }
         menu.addItem(actions.item(L("設定…")) { [openSettings] in openSettings() })
         menu.addItem(.separator())
+        // 帳號切換改放在聊天列表上方那一排（AccountBar），這裡只留新增
+        let add = actions.item(L("新增帳號…")) { [accounts] in accounts.addAccount() }
+        add.isEnabled = accounts.addingId == nil && accounts.records.count < AccountManager.maxAccounts
+        menu.addItem(add)
         menu.addItem(actions.item(L("登出此帳號…")) { confirmLogout = true })
 
         guard let anchor = menuAnchor else {
@@ -1089,4 +1080,67 @@ private struct MenuAnchor: NSViewRepresentable {
         return v
     }
     func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
+/// 聊天列表上方的帳號列：每個帳號一個頭像＋名字，右上角未讀數（超過 99 顯示 99+），點一下切換
+private struct AccountBar: View {
+    @EnvironmentObject private var accounts: AccountManager
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 2) {
+                ForEach(accounts.records) { r in
+                    if let s = accounts.services[r.id] {
+                        AccountChip(service: s, name: accounts.displayName(r.id), active: r.id == accounts.activeId) {
+                            accounts.activate(r.id)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 8).padding(.vertical, 6)
+        }
+    }
+}
+
+/// 單一帳號：各自監看自己的 TelegramService，未讀數與頭像下載完都會即時更新
+private struct AccountChip: View {
+    @ObservedObject var service: TelegramService
+    let name: String
+    let active: Bool
+    let onTap: () -> Void
+
+    var body: some View {
+        let accent = AccentTheme.current.color
+        Button(action: onTap) {
+            VStack(spacing: 3) {
+                Image(nsImage: MainView.avatarImage(service: service, name: name, side: 34))
+                    .padding(2)
+                    .overlay(Circle().strokeBorder(active ? accent : .clear, lineWidth: 2))
+                    .overlay(alignment: .topTrailing) {
+                        let n = service.dockUnread
+                        if n > 0 {
+                            Text(n > 99 ? "99+" : "\(n)")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 4).frame(minWidth: 17, minHeight: 17)
+                                .background(Capsule().fill(Color.red))
+                                .overlay(Capsule().strokeBorder(Color.sidebarSurface, lineWidth: 1.5))
+                                .fixedSize()
+                                .offset(x: 8, y: -3)
+                        }
+                    }
+                Text(name)
+                    .font(.system(size: 10.5, weight: active ? .semibold : .regular))
+                    .foregroundStyle(active ? accent : .secondary)
+                    .lineLimit(1)
+            }
+            .frame(width: 64)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(name)
+        .task(id: service.me?.profilePhoto?.small.id) {
+            service.download(service.me?.profilePhoto?.small, priority: 1)
+        }
+    }
 }
