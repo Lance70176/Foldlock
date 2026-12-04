@@ -15,6 +15,9 @@ struct MainView: View {
     /// 目前看的列表：全部、某個資料夾、或封存
     @State private var list: ChatListKey = .main
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
+    /// 帳號選單從這個 NSView 上方彈出
+    @State private var menuAnchor: NSView?
 
     // A14：全域訊息搜尋結果
     @State private var messageResults: [Message] = []
@@ -356,54 +359,19 @@ struct MainView: View {
         .help(help)
     }
 
-    /// 設定分頁：目前帳號的頭像，點開是帳號選單（D3：帳號切換，每個帳號後面顯示未讀數）
+    /// 設定分頁：目前帳號的頭像，點開是帳號選單。
+    /// 用 AppKit 的 NSMenu 自己組：SwiftUI Menu 在這裡會把項目圖示吃掉，頭像和未讀徽章都出不來
     private var accountMenu: some View {
-        Menu {
-            // 跟官方一樣：最上面是自己的名字、電話、用戶名稱，點了編輯個人資料
-            if let me = telegram.me {
-                Section {
-                    Button { editingProfile = true } label: {
-                        let phone = TelegramService.formatPhone(me.phoneNumber)
-                        let handle = me.usernames?.activeUsernames.first.map { "@\($0)" }
-                        Text(accounts.displayName(accounts.activeId))
-                        Text([phone, handle ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
-                    }
-                    Button(L("我的資料…")) { editingProfile = true }
-                    SettingsLink { Text(L("設定…")) }
-                }
-            }
-            Section(L("帳號")) {
-                ForEach(accounts.records) { r in
-                    Button {
-                        accounts.activate(r.id)
-                    } label: {
-                        // 每個帳號前面放頭像，目前使用中的帳號頭像右下角打勾
-                        let n = accounts.unread(r.id)
-                        let title = accounts.displayName(r.id) + (n > 0 ? "  (\(n))" : "")
-                        Label {
-                            Text(title)
-                        } icon: {
-                            Image(nsImage: Self.avatarImage(
-                                service: accounts.services[r.id], name: accounts.displayName(r.id),
-                                side: 20, check: r.id == accounts.activeId))
-                        }
-                    }
-                }
-            }
-            Button(L("新增帳號…")) { accounts.addAccount() }
-                .disabled(accounts.addingId != nil || accounts.records.count >= AccountManager.maxAccounts)
-            Divider()
-            Button(L("登出此帳號…"), role: .destructive) { confirmLogout = true }
-        } label: {
-            // 其他帳號有未讀：小紅點
-            let otherUnread = accounts.records.contains { $0.id != accounts.activeId && accounts.unread($0.id) > 0 }
-            // Menu 標籤只會可靠地顯示圖片，所以把圓形頭像＋紅點畫成一張圖
+        // 其他帳號有未讀：小紅點
+        let otherUnread = accounts.records.contains { $0.id != accounts.activeId && accounts.unread($0.id) > 0 }
+        return Button { showAccountMenu() } label: {
             Image(nsImage: Self.avatarImage(service: telegram, name: accounts.displayName(accounts.activeId),
                                             side: 24, dot: otherUnread))
+                .frame(width: 52, height: 30)
+                .contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
+        .buttonStyle(.plain)
+        .background(MenuAnchor(view: $menuAnchor))
         .help(accounts.displayName(accounts.activeId))
         .task(id: accounts.records.map { accounts.services[$0.id]?.me?.profilePhoto?.small.id ?? 0 }) {
             // 所有帳號的頭像都先抓下來（選單裡要用）
@@ -412,6 +380,49 @@ struct MainView: View {
                 s?.download(s?.me?.profilePhoto?.small, priority: 1)
             }
         }
+    }
+
+    private func showAccountMenu() {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let actions = MenuActions()
+
+        // 1. 帳號（最上面）：頭像、使用中的打勾、未讀數徽章（超過 99 顯示 99+）
+        for r in accounts.records {
+            let item = actions.item(accounts.displayName(r.id)) { [accounts] in accounts.activate(r.id) }
+            item.image = Self.avatarImage(service: accounts.services[r.id], name: accounts.displayName(r.id),
+                                          side: 22, check: r.id == accounts.activeId)
+            let n = accounts.unread(r.id)
+            if n > 0 { item.badge = NSMenuItemBadge(string: n > 99 ? "99+" : "\(n)") }
+            menu.addItem(item)
+        }
+        let add = actions.item(L("新增帳號…")) { [accounts] in accounts.addAccount() }
+        add.image = NSImage(systemSymbolName: "plus.circle", accessibilityDescription: nil)
+        add.isEnabled = accounts.addingId == nil && accounts.records.count < AccountManager.maxAccounts
+        menu.addItem(add)
+        menu.addItem(.separator())
+
+        // 2. 自己的資料與設定
+        if let me = telegram.me {
+            let head = actions.item(accounts.displayName(accounts.activeId)) { editingProfile = true }
+            let phone = TelegramService.formatPhone(me.phoneNumber)
+            let handle = me.usernames?.activeUsernames.first.map { "@\($0)" } ?? ""
+            head.subtitle = [phone, handle].filter { !$0.isEmpty }.joined(separator: " · ")
+            menu.addItem(head)
+            menu.addItem(actions.item(L("我的資料…")) { editingProfile = true })
+        }
+        menu.addItem(actions.item(L("設定…")) { [openSettings] in openSettings() })
+        menu.addItem(.separator())
+        menu.addItem(actions.item(L("登出此帳號…")) { confirmLogout = true })
+
+        guard let anchor = menuAnchor else {
+            menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+            return
+        }
+        // 從按鈕正上方往上彈出（NSView 座標原點在左下）
+        menu.popUp(positioning: nil,
+                   at: NSPoint(x: anchor.bounds.midX - menu.size.width / 2, y: anchor.bounds.maxY + menu.size.height + 6),
+                   in: anchor)
     }
 
     /// 帳號圓形頭像（底部分頁列與帳號選單共用）。沒頭像就畫名字首字；
@@ -1051,4 +1062,31 @@ private struct ContactsList: View {
             loaded = true
         }
     }
+}
+
+/// NSMenu 項目的動作：把 closure 包成 target/action
+private final class MenuActions: NSObject {
+    private var handlers: [() -> Void] = []
+
+    func item(_ title: String, _ handler: @escaping () -> Void) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: #selector(run(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = self   // target 是 weak，由項目自己留住這個物件
+        item.tag = handlers.count
+        handlers.append(handler)
+        return item
+    }
+
+    @objc private func run(_ sender: NSMenuItem) { handlers[sender.tag]() }
+}
+
+/// 抓到 SwiftUI 按鈕底下的 NSView，讓 NSMenu 知道要從哪裡彈出
+private struct MenuAnchor: NSViewRepresentable {
+    @Binding var view: NSView?
+    func makeNSView(context: Context) -> NSView {
+        let v = NSView()
+        DispatchQueue.main.async { view = v }
+        return v
+    }
+    func updateNSView(_ nsView: NSView, context: Context) {}
 }
