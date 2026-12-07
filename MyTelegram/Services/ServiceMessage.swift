@@ -13,7 +13,8 @@ extension MessageContent {
              .messageChatSetTheme, .messageChatSetBackground, .messageCustomServiceAction,
              .messageVideoChatScheduled, .messageVideoChatStarted, .messageVideoChatEnded,
              .messageInviteVideoChatParticipants, .messageForumTopicCreated, .messageForumTopicEdited,
-             .messageContactRegistered, .messageBotWriteAccessAllowed:
+             .messageContactRegistered, .messageBotWriteAccessAllowed,
+             .messageChatOwnerChanged, .messageChatOwnerLeft, .messageChatHasProtectedContentToggled:
             return true
         default:
             return false
@@ -54,6 +55,14 @@ extension TelegramService {
         case .messageChatDeleteMember(let c):
             if c.userId == actorId { return L("%@ 離開了群組", actor) }
             return L("%@ 將 %@ 移出群組", actor, userDisplayName(c.userId))
+        case .messageChatOwnerChanged(let c):
+            if c.newOwnerUserId == actorId { return L("%@ 成為群組擁有者", actor) }
+            return L("%@ 把群組擁有者轉移給 %@", actor, userDisplayName(c.newOwnerUserId))
+        case .messageChatOwnerLeft(let c):
+            if c.newOwnerUserId == 0 { return L("群組擁有者離開了群組") }
+            return L("群組擁有者離開了群組，%@ 將成為新的擁有者", userDisplayName(c.newOwnerUserId))
+        case .messageChatHasProtectedContentToggled(let c):
+            return c.newHasProtectedContent ? L("%@ 禁止了轉傳與儲存內容", actor) : L("%@ 允許轉傳與儲存內容", actor)
         case .messageChatUpgradeTo, .messageChatUpgradeFrom:
             return L("群組已升級為超級群組")
         case .messagePinMessage:
