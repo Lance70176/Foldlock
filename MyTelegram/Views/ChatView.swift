@@ -3,6 +3,20 @@ import SwiftUI
 import TDLibKit
 import UniformTypeIdentifiers
 
+/// 獨立聊天視窗：ChatView 自己掛標題列；主視窗（bridge 為 nil）不掛
+private struct OwnToolbar: ViewModifier {
+    let chat: ChatItem
+    let bridge: ChatToolbarBridge?
+
+    func body(content: Content) -> some View {
+        if let bridge {
+            content.modifier(ChatToolbar(chat: chat, bridge: bridge))
+        } else {
+            content
+        }
+    }
+}
+
 struct ChatView: View {
     @EnvironmentObject private var telegram: TelegramService
     @EnvironmentObject private var lock: AppLockManager
@@ -119,8 +133,14 @@ struct ChatView: View {
     @State private var scrollTarget: Int64?
     @State private var highlighted: Int64?
 
-    init(chat: ChatItem) {
+    /// 標題列傳話筒：主視窗傳入（標題列掛在外層）；nil = 自己掛標題列（獨立聊天視窗）
+    private let externalBridge: ChatToolbarBridge?
+    @StateObject private var ownBridge = ChatToolbarBridge()
+    private var bridge: ChatToolbarBridge { externalBridge ?? ownBridge }
+
+    init(chat: ChatItem, toolbarBridge: ChatToolbarBridge? = nil) {
         self.chat = chat
+        self.externalBridge = toolbarBridge
         _unreadAnchor = State(initialValue: chat.unreadCount > 0 ? chat.lastReadInboxMessageId : nil)
     }
 
@@ -281,84 +301,15 @@ struct ChatView: View {
             }
             return .handled
         })
-        // 視窗標題仍設定（視窗選單、Mission Control 會用到），畫面上改用自訂標題列（H1）
-        .navigationTitle(telegram.isSavedMessages(chat.id) ? L("儲存的訊息") : chat.title)
-        .toolbar(removing: .title)
-        .toolbar {
-            // H1／H2：頭像＋名稱＋「8 位成員，2 人在線上」；點一下開聊天資訊（H3）
-            ToolbarItem(placement: .navigation) {
-                Button(action: openInfo) {
-                    HStack(spacing: 10) {
-                        if telegram.isSavedMessages(chat.id) {
-                            SavedMessagesAvatar(size: 30)
-                        } else {
-                            Avatar(title: chat.title, id: chat.id, photo: chat.photo?.small,
-                                   minithumbnail: chat.photo?.minithumbnail, size: 30)
-                        }
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(telegram.isSavedMessages(chat.id) ? L("儲存的訊息") : chat.title)
-                                .font(.system(size: 13.5, weight: .semibold)).lineLimit(1)
-                                .foregroundStyle(isSecretChat ? AnyShapeStyle(Color.green) : AnyShapeStyle(.primary))
-                            let sub = telegram.subtitle(chatId: chat.id)
-                            if !sub.isEmpty {
-                                Text(sub).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
-                            }
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(L("查看資訊"))
-            }
-            if isSecretChat {
-                // D4：自毀計時、加密金鑰
-                ToolbarItem(placement: .primaryAction) {
-                    Menu {
-                        Picker(L("自毀計時"), selection: Binding(
-                            get: { chat.autoDeleteTime },
-                            set: { v in Task { await telegram.setSelfDestruct(chat.id, seconds: v) } }
-                        )) {
-                            ForEach(TelegramService.selfDestructOptions, id: \.self) {
-                                Text(TelegramService.selfDestructLabel($0)).tag($0)
-                            }
-                        }
-                        .pickerStyle(.inline)
-                    } label: {
-                        Label(chat.autoDeleteTime > 0 ? TelegramService.selfDestructLabel(chat.autoDeleteTime) : L("自毀計時"),
-                              systemImage: chat.autoDeleteTime > 0 ? "timer.circle.fill" : "timer")
-                    }
-                    .help(L("自毀計時：對方讀了訊息之後，經過設定的時間自動刪除（雙方都刪）"))
-                    .disabled(secretBlocked)
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button { showKey = true } label: { Image(systemName: "key") }
-                        .help(L("加密金鑰"))
-                        .disabled(secret == nil || secret?.keyHash.isEmpty == true)
-                }
-            }
-            // H3：搜尋＋更多（取代原本的 ⓘ；資訊改成點標題列或「更多」裡的「查看資訊」）
-            ToolbarItem(placement: .primaryAction) {
-                Button { toggleSearch() } label: { Image(systemName: "magnifyingglass") }
-                    .help(L("在此聊天中搜尋") + "（⌘F）")
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Button(L("查看資訊"), systemImage: "info.circle", action: openInfo)
-                        .disabled(peerUserId == nil && !telegram.isGroupOrChannel(chat))
-                    Button(L("在此聊天中搜尋"), systemImage: "magnifyingglass") { if !searching { toggleSearch() } }
-                    Divider()
-                    if telegram.isMuted(chat) {
-                        Button(L("開啟通知"), systemImage: "bell") { Task { await telegram.setMute(chat.id, seconds: 0) } }
-                    } else {
-                        Button(L("關閉通知"), systemImage: "bell.slash") {
-                            Task { await telegram.setMute(chat.id, seconds: Int(Int32.max)) }
-                        }
-                    }
-                } label: {
-                    Image(systemName: "ellipsis")
-                }
-                .menuIndicator(.hidden)
-                .help(L("更多"))
+        // 標題列：主視窗由外層掛（切換聊天時不重建，見 ChatToolbar）；獨立視窗自己掛
+        .modifier(OwnToolbar(chat: chat, bridge: externalBridge == nil ? ownBridge : nil))
+        .onReceive(bridge.commands) { cmd in
+            guard cmd.chatId == chat.id else { return }
+            switch cmd.command {
+            case .info: openInfo()
+            case .toggleSearch: toggleSearch()
+            case .openSearch: if !searching { toggleSearch() }
+            case .showKey: showKey = true
             }
         }
         .sheet(isPresented: $showKey) {
