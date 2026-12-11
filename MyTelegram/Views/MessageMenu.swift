@@ -128,6 +128,20 @@ struct MessageMenu: View {
 
             VStack(alignment: .leading, spacing: 0) {
                 item(L("回覆"), "arrowshape.turn.up.left") { onReply() }
+                // 媒體與檔案各有自己的功能（仿官方）：媒體＝拷貝媒體＋另存為；檔案＝另存為＋在 Finder 中顯示
+                if let a = attachment, props?.canBeSaved != false {
+                    if a.isMedia {
+                        item(L("拷貝媒體"), "photo.on.rectangle") {
+                            Task { await telegram.copyMedia(a.file, isImage: a.isImage) }
+                        }
+                    }
+                    item(L("另存為…"), "square.and.arrow.down") {
+                        Task { await telegram.saveAs(a.file, suggestedName: a.name) }
+                    }
+                    if !a.isMedia, telegram.localPath(for: a.file) != nil {
+                        item(L("在 Finder 中顯示"), "folder") { telegram.revealInFinder(a.file) }
+                    }
+                }
                 if let onEdit { item(L("編輯"), "pencil") { onEdit() } }
                 if let selectedText {
                     item(L("拷貝選取的文字"), "text.cursor") {
@@ -135,9 +149,12 @@ struct MessageMenu: View {
                         NSPasteboard.general.setString(selectedText, forType: .string)
                     }
                 }
-                item(selectedText == nil ? L("拷貝文字") : L("拷貝整則訊息"), "doc.on.doc", enabled: !copyText.isEmpty) {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(copyText, forType: .string)
+                // 沒有說明文字的媒體／檔案：不顯示拷貝文字
+                if attachment == nil || !copyText.isEmpty {
+                    item(selectedText == nil ? L("拷貝文字") : L("拷貝整則訊息"), "doc.on.doc", enabled: !copyText.isEmpty) {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(copyText, forType: .string)
+                    }
                 }
                 if props?.canGetLink == true {
                     item(L("拷貝訊息連結"), "link") { Task { await telegram.copyLink(message) } }
@@ -164,6 +181,41 @@ struct MessageMenu: View {
             async let p = telegram.properties(of: message)
             reactions = await r
             props = await p
+        }
+    }
+
+    /// 訊息附帶的媒體或檔案（右鍵選單據此顯示不同功能）
+    private struct Attachment: Equatable {
+        let file: File
+        /// 另存時預設的檔名
+        let name: String
+        /// 媒體（照片／影片／GIF／圓形影片）還是檔案（文件／音樂／語音）
+        let isMedia: Bool
+        var isImage = false
+
+        static func == (a: Attachment, b: Attachment) -> Bool { a.file.id == b.file.id }
+    }
+
+    private var attachment: Attachment? {
+        let fallback = "Foldlock-\(message.id)"
+        switch message.content {
+        case .messagePhoto(let p):
+            guard let big = p.photo.sizes.max(by: { $0.width * $0.height < $1.width * $1.height }) else { return nil }
+            return Attachment(file: big.photo, name: fallback + ".jpg", isMedia: true, isImage: true)
+        case .messageVideo(let v):
+            return Attachment(file: v.video.video, name: v.video.fileName.nonEmpty ?? fallback + ".mp4", isMedia: true)
+        case .messageAnimation(let a):
+            return Attachment(file: a.animation.animation, name: a.animation.fileName.nonEmpty ?? fallback + ".mp4", isMedia: true)
+        case .messageVideoNote(let n):
+            return Attachment(file: n.videoNote.video, name: fallback + ".mp4", isMedia: true)
+        case .messageDocument(let d):
+            return Attachment(file: d.document.document, name: d.document.fileName.nonEmpty ?? fallback, isMedia: false)
+        case .messageAudio(let a):
+            return Attachment(file: a.audio.audio, name: a.audio.fileName.nonEmpty ?? fallback + ".mp3", isMedia: false)
+        case .messageVoiceNote(let v):
+            return Attachment(file: v.voiceNote.voice, name: fallback + ".ogg", isMedia: false)
+        default:
+            return nil
         }
     }
 

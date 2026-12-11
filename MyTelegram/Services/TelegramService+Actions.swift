@@ -4,6 +4,39 @@ import TDLibKit
 
 /// 訊息右鍵選單（表情回應、拷貝連結、置頂、轉傳）與個人資料頁用到的動作
 extension TelegramService {
+    // MARK: - 媒體／檔案（拷貝媒體、另存為、在 Finder 中顯示）
+
+    /// 拷貝媒體：把檔案放上剪貼簿（可貼到 Finder、其他聊天）；照片另外附上影像資料，可直接貼進文件、繪圖 App
+    func copyMedia(_ file: File, isImage: Bool) async {
+        guard let path = await fetch(file) else { return }
+        let url = URL(fileURLWithPath: path)
+        let item = NSPasteboardItem()
+        item.setString(url.absoluteString, forType: .fileURL)
+        if isImage, let tiff = NSImage(contentsOf: url)?.tiffRepresentation {
+            item.setData(tiff, forType: .tiff)
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects([item])
+    }
+
+    /// 另存為…：先問存到哪，再（必要時下載後）把檔案複製過去
+    func saveAs(_ file: File, suggestedName: String) async {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = suggestedName
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let dest = panel.url else { return }
+        guard let path = await fetch(file) else { return }
+        try? FileManager.default.removeItem(at: dest)
+        do { try FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: dest) }
+        catch { lastError = error.localizedDescription }
+    }
+
+    /// 在 Finder 中顯示（檔案已下載才會出現這個選項）
+    func revealInFinder(_ file: File) {
+        guard let path = localPath(for: file) else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+    }
+
     // MARK: - 表情回應
 
     /// 選單上方那排表情：這則訊息可用的常用表情（排除需要 Premium 的）；查不到就用預設

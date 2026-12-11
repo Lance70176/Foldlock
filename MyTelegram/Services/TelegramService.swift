@@ -804,6 +804,23 @@ final class TelegramService: ObservableObject {
         }
     }
 
+    /// 右鍵「拷貝媒體／另存為」用：確保檔案在本機並回傳路徑（還沒下載就以最高優先下載，期間檔案列顯示進度）
+    func fetch(_ file: File) async -> String? {
+        if let path = localPath(for: file) { return path }
+        let marked = openingFiles.insert(file.id).inserted
+        defer { if marked { openingFiles.remove(file.id) } }
+        do {
+            let done = try await client.downloadFile(
+                fileId: file.id, limit: 0, offset: 0, priority: 32, synchronous: true
+            )
+            record(done)
+            return localPath(for: done)
+        } catch {
+            report(error)
+            return nil
+        }
+    }
+
     func record(_ file: File) {
         guard file.local.isDownloadingCompleted, !file.local.path.isEmpty,
               filePaths[file.id] != file.local.path else { return }
