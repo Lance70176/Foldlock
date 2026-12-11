@@ -103,6 +103,9 @@ private struct GeneralSettingsView: View {
     @AppStorage(Autoplay.gifKey) private var autoGif = true
     @AppStorage(Autoplay.videoKey) private var autoVideo = true
     @AppStorage(Autoplay.stickerKey) private var autoSticker = true
+    @AppStorage(DownloadFolder.askKey) private var askDownloadPath = true
+    @State private var downloadPath = DownloadFolder.displayPath
+    @State private var hasCustomDownloadFolder = DownloadFolder.custom != nil
 
     var body: some View {
         Form {
@@ -177,6 +180,29 @@ private struct GeneralSettingsView: View {
             }
 
             Section {
+                LabeledContent(L("下載資料夾")) {
+                    HStack {
+                        Text(downloadPath).lineLimit(1).truncationMode(.middle)
+                            .foregroundStyle(.secondary).help(downloadPath)
+                        Button(L("選擇…")) {
+                            if DownloadFolder.choose() { refreshDownloadFolder() }
+                        }
+                    }
+                }
+                Toggle(L("每次都詢問儲存位置"), isOn: $askDownloadPath)
+                Button(L("改回「下載項目」")) {
+                    DownloadFolder.reset()
+                    refreshDownloadFolder()
+                }
+                .disabled(!hasCustomDownloadFolder)
+            } header: {
+                Text(L("下載"))
+            } footer: {
+                Text(L("「另存為…」與「儲存圖片…」會從這個資料夾開始；關閉「每次都詢問」後直接存進去，不再跳出視窗。"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
+            Section {
                 ChatBackgroundPicker()
             } header: {
                 Text(L("聊天背景"))
@@ -218,5 +244,10 @@ private struct GeneralSettingsView: View {
         }
         .formStyle(.grouped)
         .frame(height: 560) // 固定高度：內容較長時可捲動，避免超出螢幕被裁掉
+    }
+
+    private func refreshDownloadFolder() {
+        downloadPath = DownloadFolder.displayPath
+        hasCustomDownloadFolder = DownloadFolder.custom != nil
     }
 }

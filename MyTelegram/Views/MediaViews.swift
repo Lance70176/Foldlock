@@ -577,15 +577,9 @@ struct PhotoViewer: View {
     private func save() {
         guard fullDownloaded, let path = bestAvailablePath else { return }
         let src = URL(fileURLWithPath: path)
-        let panel = NSSavePanel()
         let ext = src.pathExtension.isEmpty ? "jpg" : src.pathExtension
-        panel.nameFieldStringValue = "Foldlock-\(message?.id ?? 0).\(ext)"
-        panel.canCreateDirectories = true
-        if panel.runModal() == .OK, let dest = panel.url {
-            try? FileManager.default.removeItem(at: dest)
-            do { try FileManager.default.copyItem(at: src, to: dest) }
-            catch { telegram.lastError = error.localizedDescription }
-        }
+        guard let dest = DownloadFolder.destination(suggestedName: "Foldlock-\(message?.id ?? 0).\(ext)") else { return }
+        telegram.saveCopy(of: src, to: dest)
     }
 }
 

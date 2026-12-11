@@ -19,16 +19,21 @@ extension TelegramService {
         NSPasteboard.general.writeObjects([item])
     }
 
-    /// 另存為…：先問存到哪，再（必要時下載後）把檔案複製過去
+    /// 另存為…：先決定存到哪（設定 → 下載：每次詢問，或直接存進下載資料夾），再（必要時下載後）把檔案複製過去
     func saveAs(_ file: File, suggestedName: String) async {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = suggestedName
-        panel.canCreateDirectories = true
-        guard panel.runModal() == .OK, let dest = panel.url else { return }
+        guard let dest = DownloadFolder.destination(suggestedName: suggestedName) else { return }
         guard let path = await fetch(file) else { return }
-        try? FileManager.default.removeItem(at: dest)
-        do { try FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: dest) }
-        catch { lastError = error.localizedDescription }
+        saveCopy(of: URL(fileURLWithPath: path), to: dest)
+    }
+
+    /// 複製到 destination(suggestedName:) 給的位置；沒跳面板直接存的話，用提示告訴使用者存到哪
+    func saveCopy(of src: URL, to dest: URL) {
+        do {
+            try DownloadFolder.copy(src, to: dest)
+            if !DownloadFolder.askEachTime {
+                showToast(L("已儲存到「%@」", dest.deletingLastPathComponent().lastPathComponent))
+            }
+        } catch { lastError = error.localizedDescription }
     }
 
     /// 在 Finder 中顯示（檔案已下載才會出現這個選項）
