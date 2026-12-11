@@ -9,6 +9,8 @@ struct ComposerTextView: NSViewRepresentable {
     @Binding var text: String
     /// 設成 true → 讓輸入框取得焦點，完成後自動改回 false
     @Binding var focusRequest: Bool
+    /// 輸入框目前是不是焦點（游標在裡面）：提示文字靠這個隱藏，免得跟輸入法還沒選字的注音重疊
+    @Binding var isFocused: Bool
     /// 游標位置（UTF-16 位移），跟著輸入框即時更新（@提及用）
     @Binding var caret: Int
     /// 程式改內容時要把游標放哪（UTF-16）；nil = 放最後。套用後自動改回 nil
@@ -23,7 +25,7 @@ struct ComposerTextView: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSTextView.scrollableTextView()
+        let scroll = FocusReportingTextView.scrollableTextView()
         scroll.drawsBackground = false
         scroll.borderType = .noBorder
         scroll.hasVerticalScroller = true
@@ -48,6 +50,13 @@ struct ComposerTextView: NSViewRepresentable {
         tv.font = .systemFont(ofSize: fontSize)
         tv.string = text
         context.coordinator.textView = tv
+        (tv as? FocusReportingTextView)?.onFocusChange = { [weak coordinator = context.coordinator] focused in
+            // 焦點變化可能發生在 SwiftUI 更新畫面途中，延後再回寫 binding
+            DispatchQueue.main.async {
+                guard let coordinator, coordinator.parent.isFocused != focused else { return }
+                coordinator.parent.isFocused = focused
+            }
+        }
         return scroll
     }
 
@@ -154,5 +163,22 @@ struct ComposerTextView: NSViewRepresentable {
                 return false
             }
         }
+    }
+}
+
+/// 會回報焦點變化的 NSTextView（取得／失去 first responder 時通知）
+final class FocusReportingTextView: NSTextView {
+    var onFocusChange: ((Bool) -> Void)?
+
+    override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        if ok { onFocusChange?(true) }
+        return ok
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let ok = super.resignFirstResponder()
+        if ok { onFocusChange?(false) }
+        return ok
     }
 }

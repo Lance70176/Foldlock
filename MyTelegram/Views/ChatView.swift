@@ -30,6 +30,8 @@ struct ChatView: View {
     @AppStorage(ChatFontSize.key) private var fontSize = ChatFontSize.default
     /// 設成 true → 輸入框取得焦點（ComposerTextView 處理完會改回 false）
     @State private var composerFocused = false
+    /// 輸入框實際是不是焦點（游標在裡面時不顯示提示文字）
+    @State private var composerIsFocused = false
 
     // A2：待送出的附件（選檔、拖放、⌘V 貼上）
     @State private var attachments: [URL] = []
@@ -835,7 +837,7 @@ struct ChatView: View {
 
             // 超過 8 行就在框內捲動；Shift＋Enter／Option＋Enter 換行，單按 Enter 送出
             ComposerTextView(
-                text: $draft, focusRequest: $composerFocused,
+                text: $draft, focusRequest: $composerFocused, isFocused: $composerIsFocused,
                 caret: $caret, caretRequest: $caretRequest, fontSize: fontSize,
                 onReturn: {
                     if !mentionResults.isEmpty {
@@ -857,7 +859,8 @@ struct ChatView: View {
                 }
             )
             .overlay(alignment: .topLeading) {
-                if draft.isEmpty {
+                // 游標在輸入框裡就不顯示：注音等輸入法還沒選字時 draft 仍是空的，會跟提示文字疊在一起
+                if draft.isEmpty && !composerIsFocused {
                     Text(attachments.isEmpty ? L("輸入訊息…") : L("加上說明…"))
                         .font(.system(size: fontSize))
                         .foregroundStyle(.tertiary)
