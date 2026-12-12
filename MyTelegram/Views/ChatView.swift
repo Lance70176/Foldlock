@@ -1642,20 +1642,22 @@ private struct Bubble: View {
     }
 
     /// T1：內文行距加大
+    @ViewBuilder
     private var bodyTextView: some View {
-        Text(bodyText)
-            .font(.system(size: fontSize))
-            .lineSpacing(3)
-            .textSelection(.enabled)
-            .multilineTextAlignment(.leading)
+        if case .messageText(let t) = message.content {
+            // 有引用（含可收合引用）時會切成區塊顯示
+            RichTextView(text: t.text, outgoing: onAccent, fontSize: fontSize)
+        } else {
+            Text(bodyText)
+                .font(.system(size: fontSize))
+                .lineSpacing(3)
+                .textSelection(.enabled)
+                .multilineTextAlignment(.leading)
+        }
     }
 
     private func captionText(_ caption: FormattedText) -> some View {
-        Text(RichText.attributed(caption, outgoing: onAccent))
-            .font(.system(size: fontSize))
-            .lineSpacing(3)
-            .textSelection(.enabled)
-            .multilineTextAlignment(.leading)
+        RichTextView(text: caption, outgoing: onAccent, fontSize: fontSize)
     }
 
     /// A11：文字訊息附帶的連結預覽（不支援的類型不顯示）
