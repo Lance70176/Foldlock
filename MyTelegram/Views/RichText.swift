@@ -98,3 +98,166 @@ enum RichText {
         return URL(string: "https://\(s)")
     }
 }
+
+// MARK: - 引用區塊（blockquote／可收合引用）
+
+extension RichText {
+    /// 訊息文字切出來的一段：一般文字，或一塊引用
+    enum Segment {
+        case text(AttributedString)
+        case quote(AttributedString, expandable: Bool)
+    }
+
+    /// 文字裡有引用（blockquote）時，依引用切成數段；沒有引用回傳 nil（照原本整段顯示）。
+    static func segments(_ ft: FormattedText, outgoing: Bool) -> [Segment]? {
+        let total = ft.text.utf16.count
+        var quotes: [(lo: Int, hi: Int, expandable: Bool)] = []
+        for e in ft.entities {
+            let expandable: Bool
+            switch e.type {
+            case .textEntityTypeBlockQuote: expandable = false
+            case .textEntityTypeExpandableBlockQuote: expandable = true
+            default: continue
+            }
+            guard e.offset >= 0, e.length > 0, e.offset + e.length <= total else { continue }
+            quotes.append((e.offset, e.offset + e.length, expandable))
+        }
+        guard !quotes.isEmpty else { return nil }
+        quotes.sort { $0.lo < $1.lo }
+
+        let units = Array(ft.text.utf16)
+        var out: [Segment] = []
+        var cursor = 0
+        for q in quotes where q.lo >= cursor {   // 重疊的引用略過（正常不會出現）
+            if let s = slice(ft, units, cursor, q.lo, outgoing: outgoing) { out.append(.text(s)) }
+            if let s = slice(ft, units, q.lo, q.hi, outgoing: outgoing) { out.append(.quote(s, expandable: q.expandable)) }
+            cursor = q.hi
+        }
+        if let s = slice(ft, units, cursor, total, outgoing: outgoing) { out.append(.text(s)) }
+        return out
+    }
+
+    /// 取出 UTF-16 範圍 [lo, hi) 的文字（去掉頭尾的換行／空白），連同落在範圍內的格式一起轉成 AttributedString
+    private static func slice(_ ft: FormattedText, _ units: [UInt16], _ lo: Int, _ hi: Int,
+                              outgoing: Bool) -> AttributedString? {
+        var lo = lo, hi = hi
+        let blank: (UInt16) -> Bool = { $0 == 0x0A || $0 == 0x0D || $0 == 0x20 || $0 == 0x09 }
+        while lo < hi, blank(units[lo]) { lo += 1 }
+        while hi > lo, blank(units[hi - 1]) { hi -= 1 }
+        guard lo < hi else { return nil }
+
+        let entities: [TextEntity] = ft.entities.compactMap { e in
+            switch e.type {
+            case .textEntityTypeBlockQuote, .textEntityTypeExpandableBlockQuote: return nil
+            default: break
+            }
+            let a = max(e.offset, lo), b = min(e.offset + e.length, hi)
+            guard a < b else { return nil }
+            return TextEntity(length: b - a, offset: a - lo, type: e.type)
+        }
+        let text = String(decoding: units[lo..<hi], as: UTF16.self)
+        return attributed(FormattedText(entities: entities, text: text), outgoing: outgoing)
+    }
+}
+
+/// 訊息內文：一般情況就是一段 Text；有引用時，引用另外畫成區塊（可收合的預設收起）。
+struct RichTextView: View {
+    let text: FormattedText
+    let outgoing: Bool
+    let fontSize: CGFloat
+
+    var body: some View {
+        if let segments = RichText.segments(text, outgoing: outgoing) {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(segments.enumerated()), id: \.offset) { _, seg in
+                    switch seg {
+                    case .text(let s):
+                        plain(s)
+                    case .quote(let s, let expandable):
+                        QuoteBlock(text: s, expandable: expandable, outgoing: outgoing, fontSize: fontSize)
+                    }
+                }
+            }
+        } else {
+            plain(RichText.attributed(text, outgoing: outgoing))
+        }
+    }
+
+    private func plain(_ s: AttributedString) -> some View {
+        Text(s)
+            .font(.system(size: fontSize))
+            .lineSpacing(3)
+            .textSelection(.enabled)
+            .multilineTextAlignment(.leading)
+    }
+}
+
+/// 引用區塊：左側色條＋淡底色。可收合的引用超過 3 行時只顯示 3 行，點一下展開，再點箭頭收起。
+struct QuoteBlock: View {
+    let text: AttributedString
+    let expandable: Bool
+    let outgoing: Bool
+    let fontSize: CGFloat
+
+    private static let collapsedLines = 3
+    @State private var expanded = false
+    @State private var fullHeight: CGFloat = 0
+    @State private var shownHeight: CGFloat = 0
+
+    /// 內容真的超過收合行數才有收合／展開
+    private var collapsible: Bool { expandable && (expanded || fullHeight > shownHeight + 1) }
+    private var collapsed: Bool { expandable && !expanded }
+    private var tint: Color { outgoing ? .white : AccentTheme.current.color }
+
+    var body: some View {
+        styled(Text(text))
+            .lineLimit(collapsed ? Self.collapsedLines : nil)
+            .textSelection(.enabled)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shownHeight = $0 }
+            // 量完整高度：跟收起時的高度比，才知道是不是真的被截斷
+            .background(alignment: .topLeading) {
+                if collapsed {
+                    styled(Text(text))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .hidden()
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                }
+            }
+            .padding(.leading, 9).padding(.trailing, 20).padding(.vertical, 5)
+            .overlay(alignment: .topTrailing) {
+                Image(systemName: "quote.closing")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(tint.opacity(0.8))
+                    .padding(5)
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if collapsible {
+                    Button { toggle() } label: {
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(tint)
+                            .padding(5)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(expanded ? L("收合") : L("展開"))
+                }
+            }
+            .background(tint.opacity(outgoing ? 0.16 : 0.1))
+            .overlay(alignment: .leading) { Rectangle().fill(tint).frame(width: 3) }
+            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .contentShape(Rectangle())
+            // 收起時整塊都可以點開；展開後只靠箭頭收起，才不會妨礙選取文字、點連結
+            .onTapGesture { if collapsible && !expanded { toggle() } }
+    }
+
+    private func styled(_ t: SwiftUI.Text) -> some View {
+        t.font(.system(size: fontSize - 1))
+            .lineSpacing(3)
+            .multilineTextAlignment(.leading)
+    }
+
+    private func toggle() {
+        withAnimation(.easeInOut(duration: 0.18)) { expanded.toggle() }
+    }
+}
