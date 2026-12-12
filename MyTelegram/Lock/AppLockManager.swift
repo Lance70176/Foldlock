@@ -163,6 +163,7 @@ final class AppLockManager: ObservableObject {
 
     private enum Keys {
         static let cameraGuard = "applock.cameraGuard"
+        static let cameraGuardInterval = "applock.cameraGuardInterval"
         static let cameraEnhanced = "applock.cameraEnhanced"
         static let enabled = "applock.enabled"
         static let biometrics = "applock.biometrics"
@@ -213,10 +214,20 @@ final class AppLockManager: ObservableObject {
             self.biometricContext?.invalidate() // 收掉正在跳的 Touch ID 視窗
             self.didUnlock()
         }
-        // 切到背景就關鏡頭
+        // 切到背景就關鏡頭（臉部解鎖與多人偵測都停）
         NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.stopFaceUnlock() }
+            MainActor.assumeIsolated {
+                self?.stopFaceUnlock()
+                self?.updateCameraGuard()
+            }
         }
+        // 回到前景才恢復多人偵測
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateCameraGuard() }
+        }
+        // 隱藏設定：兩次拍照的間隔秒數（defaults write com.friday.MyTelegram applock.cameraGuardInterval -float 60）
+        let interval = defaults.double(forKey: Keys.cameraGuardInterval)
+        if interval >= 1 { cameraGuard.idleInterval = interval }
         updateCameraGuard()
     }
 
@@ -232,10 +243,12 @@ final class AppLockManager: ObservableObject {
         cameraGuardEnabled = cameraPermission == .granted
     }
 
-    /// 只有「App 鎖啟用 + 偵測開啟 + 未上鎖 + 有權限」時才開攝影機；上鎖時關閉攝影機
+    /// 只有「App 鎖啟用 + 偵測開啟 + 未上鎖 + 有權限 + Foldlock 在前景」時才拍照偵測。
+    /// Foldlock 不在前景時畫面上沒有東西需要防偷看，鏡頭不開（鏡頭使用中會讓 WindowServer 多吃約 40% CPU）
     private func updateCameraGuard() {
         cameraPermission = CameraGuard.permission
-        if isEnabled, cameraGuardEnabled, !isLocked, !enrollingFace, cameraPermission == .granted {
+        if isEnabled, cameraGuardEnabled, !isLocked, !enrollingFace, cameraPermission == .granted,
+           NSApplication.shared.isActive {
             cameraGuard.start()
         } else {
             cameraGuard.stop()

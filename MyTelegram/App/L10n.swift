@@ -426,8 +426,8 @@ enum L10nTable {
         "打開系統設定": "Open System Settings",
         "目前偵測到": "Currently detected",
         "%d 人": "%d people",
-        "在本機用 Apple Vision 計算畫面中的人數，影像不存檔、不上傳。平常每 5 秒分析 1 次，發現多人時加速確認，連續 1.5 秒都是兩人以上才鎖定。偵測期間攝影機綠燈會亮著；上鎖後會關閉攝影機。":
-            "Counts people on-device with Apple Vision; images are never saved or uploaded. Analyzes once every 5 seconds, checks faster when several people appear, and locks only after two or more people are seen for 1.5 seconds. The camera light stays on while detecting; the camera turns off once locked.",
+        "在本機用 Apple Vision 計算畫面中的人數，影像不存檔、不上傳。平常每 30 秒開攝影機拍 1 張就關（綠燈會閃一下），發現多人時保持開啟加速確認，連續 1.5 秒都是兩人以上才鎖定。只有 Foldlock 在最前面時才會拍，切到其他 App 或上鎖就停止。":
+            "Counts people on-device with Apple Vision; images are never saved or uploaded. Every 30 seconds the camera turns on for one snapshot and off again (the light blinks briefly); when several people appear it stays on to check faster, and locks only after two or more people are seen for 1.5 seconds. Snapshots are taken only while Foldlock is frontmost and stop when you switch apps or lock.",
         "解鎖": "Unlock",
         "使用 Touch ID 解鎖": "Unlock with Touch ID",
         "這台 Mac 沒有可用的 Touch ID，只能用密碼解鎖。": "Touch ID isn't available on this Mac. Use your passcode to unlock.",
@@ -950,8 +950,8 @@ enum L10nTable {
         "打開系統設定": "システム設定を開く",
         "目前偵測到": "現在の検知人数",
         "%d 人": "%d 人",
-        "在本機用 Apple Vision 計算畫面中的人數，影像不存檔、不上傳。平常每 5 秒分析 1 次，發現多人時加速確認，連續 1.5 秒都是兩人以上才鎖定。偵測期間攝影機綠燈會亮著；上鎖後會關閉攝影機。":
-            "Apple Vision を使って端末内で人数を数えます。映像は保存もアップロードもしません。通常は 5 秒に 1 回分析し、複数人を検知すると確認を速め、2 人以上が 1.5 秒続いたときだけロックします。検知中はカメラのランプが点灯し、ロック後はカメラをオフにします。",
+        "在本機用 Apple Vision 計算畫面中的人數，影像不存檔、不上傳。平常每 30 秒開攝影機拍 1 張就關（綠燈會閃一下），發現多人時保持開啟加速確認，連續 1.5 秒都是兩人以上才鎖定。只有 Foldlock 在最前面時才會拍，切到其他 App 或上鎖就停止。":
+            "Apple Vision を使って端末内で人数を数えます。映像は保存もアップロードもしません。通常は 30 秒ごとにカメラを起動して 1 枚だけ撮影し、すぐオフにします（ランプが一瞬点灯します）。複数人を検知するとカメラを起動したまま確認を速め、2 人以上が 1.5 秒続いたときだけロックします。撮影するのは Foldlock が最前面のときだけで、ほかの App に切り替えるかロックすると停止します。",
         "解鎖": "ロック解除",
         "使用 Touch ID 解鎖": "Touch ID でロック解除",
         "這台 Mac 沒有可用的 Touch ID，只能用密碼解鎖。": "この Mac では Touch ID を使えません。パスコードでロック解除してください。",
