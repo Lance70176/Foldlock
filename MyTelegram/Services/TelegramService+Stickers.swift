@@ -29,6 +29,16 @@ extension TelegramService {
         await sendContent(content, to: chatId, replyTo: replyTo)
     }
 
+    /// 圖片檢視器「作為貼圖傳送」：上傳剛做好的 WebP
+    func sendSticker(_ f: ImageTools.StickerFile, to chatId: Int64) async {
+        let content = InputMessageContent.inputMessageSticker(InputMessageSticker(
+            emoji: "",
+            sticker: InputSticker(height: f.height, sticker: .inputFileLocal(InputFileLocal(path: f.url.path)),
+                                  thumbnail: nil, width: f.width)
+        ))
+        await sendContent(content, to: chatId, replyTo: nil)
+    }
+
     func sendGif(_ a: Animation, to chatId: Int64, replyTo: Int64?) async {
         let content = InputMessageContent.inputMessageAnimation(InputMessageAnimation(
             animation: InputAnimation(addedStickerFileIds: [], animation: .inputFileId(InputFileId(id: a.animation.id)),
