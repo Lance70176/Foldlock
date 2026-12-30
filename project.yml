@@ -12,6 +12,10 @@ packages:
   Lottie:
     url: https://github.com/airbnb/lottie-spm
     exactVersion: 4.6.1
+  # 「作為貼圖傳送」要輸出 WebP，macOS 內建只能讀不能寫
+  libwebp:
+    url: https://github.com/SDWebImage/libwebp-Xcode
+    exactVersion: 1.6.0
 
 targets:
   MyTelegram:
@@ -27,6 +31,7 @@ targets:
     dependencies:
       - package: TDLibKit
       - package: Lottie
+      - package: libwebp
     settings:
       base:
         PRODUCT_NAME: Foldlock

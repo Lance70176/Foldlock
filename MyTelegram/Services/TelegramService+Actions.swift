@@ -19,6 +19,17 @@ extension TelegramService {
         NSPasteboard.general.writeObjects([item])
     }
 
+    /// 拷貝主題：把去背後的影像放上剪貼簿（PNG 保留透明）
+    func copyImage(_ image: CGImage) {
+        let rep = NSBitmapImageRep(cgImage: image)
+        guard let png = rep.representation(using: .png, properties: [:]) else { return }
+        let item = NSPasteboardItem()
+        item.setData(png, forType: .png)
+        if let tiff = rep.tiffRepresentation { item.setData(tiff, forType: .tiff) }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects([item])
+    }
+
     /// 另存為…：先決定存到哪（設定 → 下載：每次詢問，或直接存進下載資料夾），再（必要時下載後）把檔案複製過去
     func saveAs(_ file: File, suggestedName: String) async {
         guard let dest = DownloadFolder.destination(suggestedName: suggestedName) else { return }

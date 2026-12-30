@@ -130,7 +130,7 @@ struct MessageMenu: View {
                 item(L("回覆"), "arrowshape.turn.up.left") { onReply() }
                 // 媒體與檔案各有自己的功能（仿官方）：媒體＝拷貝媒體＋另存為；檔案＝另存為＋在 Finder 中顯示
                 if let a = attachment, props?.canBeSaved != false {
-                    if a.isMedia {
+                    if a.isMedia || a.isImage {
                         item(L("拷貝媒體"), "photo.on.rectangle") {
                             Task { await telegram.copyMedia(a.file, isImage: a.isImage) }
                         }
@@ -209,7 +209,8 @@ struct MessageMenu: View {
         case .messageVideoNote(let n):
             return Attachment(file: n.videoNote.video, name: fallback + ".mp4", isMedia: true)
         case .messageDocument(let d):
-            return Attachment(file: d.document.document, name: d.document.fileName.nonEmpty ?? fallback, isMedia: false)
+            return Attachment(file: d.document.document, name: d.document.fileName.nonEmpty ?? fallback, isMedia: false,
+                              isImage: ViewableImage(message) != nil)
         case .messageAudio(let a):
             return Attachment(file: a.audio.audio, name: a.audio.fileName.nonEmpty ?? fallback + ".mp3", isMedia: false)
         case .messageVoiceNote(let v):

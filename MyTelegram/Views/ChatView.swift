@@ -148,9 +148,9 @@ struct ChatView: View {
 
     private var items: [Message] { telegram.messages[chat.id] ?? [] }
 
-    /// 這個聊天裡的圖片訊息，給檢視器左右切換用
+    /// 這個聊天裡的圖片訊息（照片與圖片檔），給檢視器左右切換用
     private var photoMessages: [Message] {
-        items.filter { if case .messagePhoto = $0.content { return true } else { return false } }
+        items.filter { ViewableImage($0) != nil }
     }
 
     /// 第一則未讀（對方發的、id 大於打開時的已讀位置）
@@ -284,7 +284,7 @@ struct ChatView: View {
         .onDrop(of: [.fileURL, .image], isTargeted: $dropTargeted, perform: handleDrop)
         .overlay {
             if viewingPhoto != nil {
-                PhotoViewer(photos: photoMessages, currentId: $viewingPhoto)
+                PhotoViewer(photos: photoMessages, currentId: $viewingPhoto, onShowInChat: { jump(to: $0) })
                     .transition(.opacity)
             }
         }
@@ -1438,7 +1438,9 @@ private struct Bubble: View {
                                    mimeType: a.animation.mimeType)
                 case .messageDocument(let d):
                     FileRow(file: d.document.document, name: d.document.fileName, icon: nil,
-                            mimeType: d.document.mimeType, outgoing: onAccent)
+                            mimeType: d.document.mimeType, outgoing: onAccent,
+                            thumbnail: d.document.thumbnail, minithumbnail: d.document.minithumbnail,
+                            onOpenImage: ViewableImage(m) == nil ? nil : { onOpenPhoto(m.id) })
                         .frame(maxWidth: maxWidth, alignment: .leading)
                 case .messageAudio(let a):
                     FileRow(file: a.audio.audio, name: a.audio.fileName, icon: "music.note",
@@ -1532,7 +1534,9 @@ private struct Bubble: View {
         case .messageDocument(let d):
             media(caption: d.caption) {
                 FileRow(file: d.document.document, name: d.document.fileName, icon: nil,
-                        mimeType: d.document.mimeType, outgoing: false)
+                        mimeType: d.document.mimeType, outgoing: false,
+                        thumbnail: d.document.thumbnail, minithumbnail: d.document.minithumbnail,
+                        onOpenImage: ViewableImage(message) == nil ? nil : { onOpenPhoto(message.id) })
                     .frame(maxWidth: 360, alignment: .leading)
             }
         case .messageAudio(let a):
@@ -1806,7 +1810,9 @@ private struct Bubble: View {
         case .messageDocument(let d):
             fileBubble(caption: d.caption) {
                 FileRow(file: d.document.document, name: d.document.fileName, icon: nil,
-                        mimeType: d.document.mimeType, outgoing: outgoing)
+                        mimeType: d.document.mimeType, outgoing: outgoing,
+                        thumbnail: d.document.thumbnail, minithumbnail: d.document.minithumbnail,
+                        onOpenImage: ViewableImage(message) == nil ? nil : { onOpenPhoto(message.id) })
             }
         case .messageAudio(let a):
             fileBubble(caption: a.caption) {
