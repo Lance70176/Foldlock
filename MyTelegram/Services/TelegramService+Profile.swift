@@ -58,7 +58,7 @@ extension TelegramService {
         catch { report(error) }
     }
 
-    /// 電話號碼顯示：台灣號碼 +886 987 559 771，其他直接 +號碼
+    /// 電話號碼顯示：台灣號碼 +886 912 345 678，其他直接 +號碼
     static func formatPhone(_ digits: String) -> String {
         guard !digits.isEmpty else { return "" }
         if digits.hasPrefix("886"), digits.count == 12 {
