@@ -19,6 +19,8 @@ struct ComposerTextView: NSViewRepresentable {
     var maxLines: Int = 8
     /// 單按 Enter（沒有 Shift／Option）
     var onReturn: () -> Void
+    /// 選單或右鍵的「貼上」：剪貼簿是圖片／檔案時由外面收成附件（回傳 true）
+    var onPasteMedia: () -> Bool
     /// ↑↓ Tab Esc：回傳 true 表示已處理（@提及清單用）
     var onKey: (Key) -> Bool
 
@@ -56,6 +58,9 @@ struct ComposerTextView: NSViewRepresentable {
                 guard let coordinator, coordinator.parent.isFocused != focused else { return }
                 coordinator.parent.isFocused = focused
             }
+        }
+        (tv as? FocusReportingTextView)?.onPasteMedia = { [weak coordinator = context.coordinator] in
+            coordinator?.parent.onPasteMedia() ?? false
         }
         return scroll
     }
@@ -169,6 +174,18 @@ struct ComposerTextView: NSViewRepresentable {
 /// 會回報焦點變化的 NSTextView（取得／失去 first responder 時通知）
 final class FocusReportingTextView: NSTextView {
     var onFocusChange: ((Bool) -> Void)?
+    var onPasteMedia: (() -> Bool)?
+
+    override func paste(_ sender: Any?) {
+        if onPasteMedia?() == true { return }
+        super.paste(sender)
+    }
+
+    /// 純文字輸入框遇到圖片，系統會把「貼上」變灰：有圖片／檔案時也要能按
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(NSText.paste(_:)), PasteboardMedia.isAvailable(.general) { return true }
+        return super.validateUserInterfaceItem(item)
+    }
 
     override func becomeFirstResponder() -> Bool {
         let ok = super.becomeFirstResponder()

@@ -36,7 +36,6 @@ struct ChatView: View {
     // A2：待送出的附件（選檔、拖放、⌘V 貼上）
     @State private var attachments: [URL] = []
     @State private var dropTargeted = false
-    @State private var pasteMonitor: Any?
 
     // A1／A7：捲動狀態
     /// 最底部是否在畫面內（決定要不要顯示「跳到最新」、新訊息要不要自動捲到底）
@@ -346,7 +345,6 @@ struct ChatView: View {
                 perfLog.notice("chat \(chat.id, privacy: .public) view appeared items=\(items.count, privacy: .public) +\(TelegramService.ms(since: t), privacy: .public)ms")
                 if !items.isEmpty { telegram.switchStartedAt[chat.id] = nil }
             }
-            installPasteMonitor()
             // A9：帶入雲端草稿
             if draft.isEmpty { draft = telegram.chats[chat.id]?.draftText ?? "" }
             telegram.loadMemberCount(chatId: chat.id)
@@ -356,6 +354,7 @@ struct ChatView: View {
             pinned = await telegram.pinnedMessage(chat.id)
         }
         .onChange(of: telegram.pendingJump[chat.id]) { _, _ in consumePendingJump() }
+        .background { WindowKeyMonitor(handler: handlePasteKey).frame(width: 0, height: 0) }
         .background {
             // ⌘F 開關聊天內搜尋（隱藏按鈕承接快捷鍵）
             Button("") { toggleSearch() }
@@ -369,7 +368,6 @@ struct ChatView: View {
         }
         .onChange(of: caret) { _, _ in updateMentions(draft) }
         .onDisappear {
-            removePasteMonitor()
             draftSaveTask?.cancel()
             let text = editing == nil ? draft : draftBeforeEdit
             let replyId = replyingTo?.id
@@ -846,6 +844,7 @@ struct ChatView: View {
                         send()
                     }
                 },
+                onPasteMedia: pasteMedia,
                 onKey: { key in
                     // @提及清單開著時：↑↓ 選、Tab 帶入、Esc 關
                     guard !mentionResults.isEmpty else { return false }
@@ -1221,39 +1220,28 @@ struct ChatView: View {
         return true
     }
 
-    /// ⌘V：剪貼簿是檔案或圖片（截圖）時加成附件；是文字就照常貼進輸入框
-    private func installPasteMonitor() {
-        guard pasteMonitor == nil else { return }
-        pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-                  event.charactersIgnoringModifiers == "v",
-                  viewingPhoto == nil, !lock.isLocked else { return event }
-            let pb = NSPasteboard.general
-            if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
-               !urls.isEmpty {
-                addAttachments(urls)
-                return nil
-            }
-            if pb.string(forType: .string) == nil,
-               let img = NSImage(pasteboard: pb),
-               let url = TelegramService.writePastedImage(img) {
-                addAttachments([url])
-                return nil
-            }
-            // 文字裡的網址有 %E8%B3%87… 這種編碼：還原成可讀文字再貼（剪貼簿本身不改）
-            if let text = pb.string(forType: .string),
-               case let decoded = URLDecoding.decodeURLs(in: text), decoded != text,
-               let tv = NSApp.keyWindow?.firstResponder as? NSTextView, tv.isEditable {
-                tv.insertText(decoded, replacementRange: tv.selectedRange())
-                return nil
-            }
-            return event
-        }
+    /// 剪貼簿是檔案或圖片（截圖）就加成附件並回傳 true；是文字回傳 false（照常貼進輸入框）
+    private func pasteMedia() -> Bool {
+        let urls = PasteboardMedia.read(.general)
+        addAttachments(urls)
+        return !urls.isEmpty
     }
 
-    private func removePasteMonitor() {
-        if let m = pasteMonitor { NSEvent.removeMonitor(m) }
-        pasteMonitor = nil
+    /// ⌘V（只處理自己這個視窗的按鍵，獨立聊天視窗才不會互搶）
+    private func handlePasteKey(_ event: NSEvent) -> Bool {
+        // 只看 ⌘⇧⌥⌃：Caps Lock 開著也要能貼
+        guard event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
+              event.charactersIgnoringModifiers?.lowercased() == "v",
+              viewingPhoto == nil, !lock.isLocked else { return false }
+        if pasteMedia() { return true }
+        // 文字裡的網址有 %E8%B3%87… 這種編碼：還原成可讀文字再貼（剪貼簿本身不改）
+        if let text = NSPasteboard.general.string(forType: .string),
+           case let decoded = URLDecoding.decodeURLs(in: text), decoded != text,
+           let tv = event.window?.firstResponder as? NSTextView, tv.isEditable {
+            tv.insertText(decoded, replacementRange: tv.selectedRange())
+            return true
+        }
+        return false
     }
 }
 
