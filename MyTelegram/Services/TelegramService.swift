@@ -204,7 +204,25 @@ final class TelegramService: ObservableObject {
         self.dataDir = dataDir
         self.accountId = accountId
         makeClient()
+        #if DEBUG
+        if DemoData.isOn { DemoData.load(into: self) }
+        #endif
     }
+
+    #if DEBUG
+    /// 示範模式：直接餵進虛構資料，不經過登入（見 DemoData）
+    func loadDemo(me: User, updates: [Update], messages: [Int64: [Message]], members: [Int64: Int], unread: [ChatListKey: Int]) {
+        self.me = me
+        updates.forEach { handle($0) }
+        self.messages = messages
+        historyComplete = Set(messages.keys)
+        supergroupMembers = members
+        unreadChats = unread
+        reachedStart = Set(messages.keys)
+        Task { onReady?(me) } // onReady 在 init 之後才設定，下一輪再通知
+        authStep = .ready
+    }
+    #endif
 
     /// 建立 TDLib client。登出後 TDLib 會關閉舊 client（authorizationStateClosed），必須重建新的才能再登入。
     private func makeClient() {
@@ -213,6 +231,9 @@ final class TelegramService: ObservableObject {
             Task { @MainActor [weak self] in
                 // 忽略已關閉的舊 client 送來的更新
                 guard let self, client == self.client else { return }
+                #if DEBUG
+                if DemoData.isOn { return } // 示範模式不登入、不讀金鑰
+                #endif
                 self.handle(update)
             }
         }
@@ -896,6 +917,9 @@ final class TelegramService: ObservableObject {
     }
 
     func report(_ error: Swift.Error) {
+        #if DEBUG
+        if DemoData.isOn { return } // 沒有連線，API 失敗是預期中的
+        #endif
         if let e = error as? TDLibKit.Error {
             lastError = "\(e.message)（\(e.code)）"
         } else {

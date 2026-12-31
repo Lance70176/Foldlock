@@ -2,6 +2,16 @@
 
 自己開發的 macOS Telegram 客戶端：SwiftUI + [TDLibKit](https://github.com/Swiftgram/TDLibKit)（TDLib 1.8.69）。
 
+## 畫面
+
+![群組對話：資料夾分頁、圖片、回覆與表情回應](docs/screenshots/chat-light.png)
+
+| 深色模式 | 機器人互動按鈕（泡泡排版、藍色主題） |
+| --- | --- |
+| ![深色模式](docs/screenshots/chat-dark.png) | ![機器人互動按鈕](docs/screenshots/bot-buttons.png) |
+
+> 截圖為離線示範模式，聯絡人與對話皆為虛構。重新產生：`bash scripts/screenshots.sh`
+
 ## 目前功能（v0.1）
 
 - 手機號碼 → 驗證碼 → 兩步驟密碼 登入

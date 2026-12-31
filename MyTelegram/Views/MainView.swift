@@ -105,7 +105,12 @@ struct MainView: View {
             Task { await telegram.loadAllChats(in: new) }
         }
         // D3：點別的帳號的通知 → 切帳號後在這裡打開聊天
-        .onAppear { consumePendingOpen() }
+        .onAppear {
+            consumePendingOpen()
+            #if DEBUG
+            if DemoData.isOn { selection = DemoData.openChatId; DemoData.captureAndQuit() }
+            #endif
+        }
         .onChange(of: telegram.pendingOpenChat) { _, _ in consumePendingOpen() }
         .confirmationDialog(L("登出「%@」？", accounts.displayName(accounts.activeId)),
                             isPresented: $confirmLogout, titleVisibility: .visible) {
